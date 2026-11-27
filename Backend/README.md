@@ -38,6 +38,14 @@ Also available:
 - `GET /api/leaderboard` for teams
 - `GET /api/public/leaderboard` and `GET /api/public/progress` for the projector
 
+## Where to start reading the code
+
+- `app.js` connects the Express middleware and routes.
+- `routes/` groups the endpoints by team, arena, editor, and submissions.
+- `http.js` holds shared request checks and error responses.
+- `mock-game.js` holds the round clock, mock judging, and scores.
+- `fixtures.js` holds the sample questions and starter code.
+
 ## Mock scope
 
 The 60-minute round starts when the server starts. Restarting clears team language selections, attempts, scores, drafts, and sessions. All teams get the same demo challenges. Staff controls, roster import, tab-switch reporting, Socket.IO, durable storage, and Judge0 are future integrations. Use this server only for local development. The codes and in-memory tokens are demo credentials.

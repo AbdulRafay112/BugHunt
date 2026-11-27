@@ -5,10 +5,20 @@ import { createApp } from './app.js';
 
 test('teams select a language before entering and can only use their own drafts and receipts', async t => {
   let time = Date.parse('2027-01-15T04:00:00Z');
-  const server = createApp({ now: () => time, judgeDelayMs: 30 }).listen(0, '127.0.0.1');
+  const frontendOrigin = 'http://localhost:5500';
+  const server = createApp({ origins: [frontendOrigin], now: () => time, judgeDelayMs: 30 })
+    .listen(0, '127.0.0.1');
   t.after(() => new Promise(resolve => server.close(resolve)));
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}/api`;
+
+  const preflight = await fetch(base + '/me/language', {
+    method: 'OPTIONS',
+    headers: { Origin: frontendOrigin, 'Access-Control-Request-Method': 'PUT' },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), frontendOrigin);
+  assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /Authorization/i);
 
   async function request(path, { method = 'GET', body, token } = {}) {
     const response = await fetch(base + path, {
