@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { challenges, languages } from '../fixtures.js';
+
 const COOLDOWN_MS = 8000;
 const ROUND_MS = 60 * 60 * 1000;
 const timestamp = ms => new Date(ms).toISOString();
@@ -21,10 +24,40 @@ export function createMockGame({ now, judgeDelayMs }) {
   const tokens = new Map();
   let nextId = 101;
 
+  function login(teamName, accessCode) {
+    if (typeof teamName !== 'string') return;
+    const name = teamName.trim().toLowerCase();
+    const team = teams.find(candidate =>
+      candidate.name.toLowerCase() === name && candidate.accessCode === accessCode);
+    if (!team) return;
+    const token = randomUUID();
+    tokens.set(token, team);
+    return { token, team };
+  }
+
+  function selectLanguage(team, language) {
+    if (!languages.includes(language)) return 'invalid';
+    if (team.language && team.language !== language) return 'locked';
+    team.language = language;
+    return 'selected';
+  }
+
+  const findChallenge = id => challenges.find(challenge => String(challenge.id) === id);
+  const challengeProgress = (team, id) => ({ language: team.language, solved: team.solves.has(id) });
+
   const active = () => now() < endsAt;
   const currentRound = () => ({
     roundNo: 1, status: active() ? 'running' : 'ended',
     startedAt: timestamp(startedAt), endsAt: timestamp(endsAt), serverTime: timestamp(now()),
+  });
+
+  const progress = () => teams.map(team => ({
+    teamId: team.id, teamName: team.name, cleared: team.solves.size, assigned: challenges.length,
+  }));
+  const summary = team => ({
+    assigned: challenges.length, solved: team.solves.size, points: score(team),
+    wrongSubmissions: team.attempts.filter(attempt => attempt.status === 'wrong_answer').length,
+    tabSwitches: 0, penaltySeconds: 0,
   });
 
   function standings() {
@@ -82,5 +115,26 @@ export function createMockGame({ now, judgeDelayMs }) {
     return attempt;
   }
 
-  return { teams, tokens, active, currentRound, score, standings, cooldownSeconds, queueSubmission };
+  return {
+    login,
+    teamForToken: token => tokens.get(token),
+    selectLanguage,
+    challenges,
+    findChallenge,
+    challengeProgress,
+    active,
+    currentRound,
+    progress,
+    summary,
+    standings,
+    readDraft: (team, id) => team.drafts.get(id),
+    saveDraft: (team, id, code) => team.drafts.set(id, code),
+    deleteDraft: (team, id) => team.drafts.delete(id),
+    findRetry: (team, key) => team.retries.get(key),
+    findSubmission: (team, id) => team.attempts.find(attempt => String(attempt.id) === id),
+    submissionHistory: (team, challengeId) =>
+      team.attempts.filter(attempt => attempt.challengeId === challengeId).reverse(),
+    cooldownSeconds,
+    queueSubmission,
+  };
 }

@@ -40,11 +40,13 @@ Also available:
 
 ## Where to start reading the code
 
-- `app.js` connects the Express middleware and routes.
-- `routes/` groups the endpoints by team, arena, editor, and submissions.
-- `http.js` holds shared request checks and error responses.
-- `mock-game.js` holds the round clock, mock judging, and scores.
-- `fixtures.js` holds the sample questions and starter code.
+Follow a request from `routes/api.js` to a controller, then to the model and JSON view.
+
+- `server.js` starts the server. `app.js` connects the middleware and API router.
+- `controllers/` handles HTTP requests for teams, the arena, the editor, and submissions.
+- `models/mock-game.js` owns the in-memory team state, round clock, mock judging, and scores.
+- `views/api-view.js` builds the JSON responses for team identities, questions, and submission receipts and verdicts.
+- `http.js` holds shared request checks and error responses. `fixtures.js` holds the demo questions.
 
 ## Mock scope
 
