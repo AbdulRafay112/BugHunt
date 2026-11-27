@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import { createApp } from './app.js';
+
+test('teams select a language before entering and can only use their own drafts and receipts', async t => {
+  let time = Date.parse('2027-01-15T04:00:00Z');
+  const server = createApp({ now: () => time, judgeDelayMs: 30 }).listen(0, '127.0.0.1');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+
+  async function request(path, { method = 'GET', body, token } = {}) {
+    const response = await fetch(base + path, {
+      method,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: response.status, data: response.status === 204 ? null : await response.json() };
+  }
+
+  async function login(teamName, accessCode) {
+    const result = await request('/auth/login', { method: 'POST', body: { teamName, accessCode } });
+    assert.equal(result.status, 200);
+    return result.data.token;
+  }
+
+  const token = await login('Nova Squad', 'NOVA-1234');
+  const other = await login('Orbit Breakers', 'ORBIT-5678');
+  assert.equal((await request('/health')).data.ok, true);
+  assert.equal((await request('/challenges', { token })).data.error.code, 'language_required');
+
+  const select = (language, teamToken = token) => request('/me/language', {
+    method: 'PUT', token: teamToken, body: { language },
+  });
+  assert.equal((await select('python')).status, 200);
+  assert.equal((await select('python')).status, 200);
+  assert.equal((await select('java')).data.error.code, 'language_already_selected');
+  assert.equal((await select('cpp', other)).status, 200);
+  const newSession = await login('Nova Squad', 'NOVA-1234');
+  assert.equal((await request('/me', { token: newSession })).data.language, 'python');
+  assert.equal((await request('/challenges', { token })).data.length, 5);
+  const challenge = (await request('/challenges/12', { token })).data;
+  assert.equal(challenge.title, 'Thruster Sum');
+  assert.deepEqual(challenge.languages.map(item => item.language), ['python']);
+
+  const code = 'a, b = map(int, input().split())\nprint(a + b)';
+  const draft = '/drafts/12/python';
+  assert.equal((await request(draft, { method: 'PUT', token, body: { code } })).status, 204);
+  assert.equal((await request(draft, { token })).data.code, code);
+  assert.equal((await request('/drafts/12/cpp', { token: other })).status, 404);
+  assert.equal((await request(draft, { method: 'DELETE', token })).status, 204);
+  assert.equal((await request(draft, { token })).status, 404);
+
+  const submit = (key, overrides = {}) => request('/submissions', {
+    method: 'POST', token, body: { challengeId: 12, language: 'python', code, idempotencyKey: key, ...overrides },
+  });
+  assert.equal((await submit('wrong-language', { language: 'cpp' })).status, 400);
+  const pair = await Promise.all([submit('first-click'), submit('first-click')]);
+  assert.deepEqual(pair.map(result => result.status).sort(), [200, 202]);
+  assert.ok(pair.every(result => result.data.submissionId === 101));
+  assert.equal((await submit('new-click')).status, 429);
+  assert.equal((await request('/submissions/101', { token: other })).status, 404);
+
+  await waitForVerdict(101, 'accepted');
+  assert.equal((await request('/public/leaderboard')).data[0].totalPoints, 10);
+  assert.equal((await request('/public/progress')).data[0].cleared, 1);
+  assert.equal((await request('/challenges/12', { token })).data.status, 'solved');
+
+  time += 8000;
+  assert.equal((await submit('wrong-answer', { code: 'print(a - b)' })).status, 202);
+  await waitForVerdict(102, 'wrong_answer');
+  assert.equal((await request('/me/summary', { token })).data.wrongSubmissions, 1);
+
+  time += 8000;
+  assert.equal((await submit('second-solve')).status, 202);
+  const secondSolve = await waitForVerdict(103, 'accepted');
+  assert.equal(secondSolve.pointsAwarded, 0);
+  assert.equal((await request('/submissions?challengeId=12', { token })).data.length, 3);
+
+  time += 60 * 60 * 1000;
+  assert.equal((await request('/rounds/current', { token })).data.status, 'ended');
+  assert.equal((await submit('late')).status, 403);
+  assert.equal((await submit('first-click')).data.submissionId, 101);
+
+  async function waitForVerdict(id, expected) {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const { data } = await request(`/submissions/${id}`, { token });
+      if (!['queued', 'running'].includes(data.status)) {
+        assert.equal(data.status, expected);
+        return data;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail(`Receipt ${id} never reached ${expected}`);
+  }
+});
