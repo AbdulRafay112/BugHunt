@@ -2,6 +2,36 @@
 
 This deployment runs one configured round with five questions shared by the imported teams. The frontend can poll the existing receipt route for verdicts. The API and worker share PostgreSQL. PostgreSQL stores the queue, so a saved receipt remains available across restarts. The worker talks to a separate Judge0 instance over a private network.
 
+## Rehearse on a laptop first
+
+Use the same Compose file with these settings in the local .env. Keep the laptop rehearsal database and roster separate from the event's database and roster. Set JUDGE0_URL to the private URL reachable from the worker container. If Judge0 runs in a Linux VM on the laptop, use the VM's reachable private address.
+
+```dotenv
+SITE_ADDRESS=http://localhost
+PUBLISH_ADDRESS=127.0.0.1
+HTTP_PORT=8080
+HTTPS_PORT=8443
+CORS_ORIGINS=http://localhost:5500,http://127.0.0.1:5500
+```
+
+Set a database password and prepare a contest file as described below. For an API-only rehearsal while setting up Judge0, use a placeholder private Judge0 URL and leave the worker stopped.
+
+```sh
+docker compose config --quiet
+docker compose run --build --rm setup
+docker compose up -d --build postgres api caddy
+curl --fail http://localhost:8080/api/health
+```
+
+Once Judge0 is reachable, verify its verdicts before letting it take queued attempts.
+
+```sh
+docker compose run --rm worker node check-judge.js
+docker compose up -d worker
+```
+
+Set Postman's base URL to http://localhost:8080/api. Use the team code and challenge ID from your rehearsal contest file.
+
 ## Configure the server
 
 1. Install Docker and Compose on the API server. Configure DNS for the API domain. Allow HTTPS and HTTP for Caddy. PostgreSQL and the API container have no published ports.
