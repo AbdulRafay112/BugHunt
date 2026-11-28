@@ -32,6 +32,10 @@ docker compose up -d worker
 
 Set Postman's base URL to http://localhost:8080/api. Use the team code and challenge ID from your rehearsal contest file.
 
+### Measure capacity
+
+From the Backend directory, set TEST_DATABASE_URL to a disposable PostgreSQL database and run `node load-test.js`. It starts its own loopback API, creates 120 test teams in a temporary schema, measures the login and simultaneous submission times, and checks that all receipts and scores are accounted for. To exercise the real runner, set JUDGE0_URL and, if required, JUDGE0_AUTH_TOKEN. Otherwise, the verdict timing uses a simulated judge. The test uses short sample programs and two tests per submission. Repeat on the intended event machine with the final questions and languages before deciding whether its judging capacity is sufficient.
+
 ## Configure the server
 
 1. Install Docker and Compose on the API server. Configure DNS for the API domain. Allow HTTPS and HTTP for Caddy. PostgreSQL and the API container have no published ports.
