@@ -43,7 +43,7 @@ export function createMockGame({ now, judgeDelayMs }) {
   }
 
   const findChallenge = id => challenges.find(challenge => String(challenge.id) === id);
-  const challengeProgress = (team, id) => ({ language: team.language, solved: team.solves.has(id) });
+  const solvedChallenges = team => new Set(team.solves.keys());
 
   const active = () => now() < endsAt;
   const currentRound = () => ({
@@ -90,6 +90,10 @@ export function createMockGame({ now, judgeDelayMs }) {
   }
 
   function queueSubmission(team, challenge, code, idempotencyKey) {
+    const previous = team.retries.get(idempotencyKey);
+    if (previous) return { attempt: previous, duplicate: true };
+    const retryAfterSeconds = cooldownSeconds(team);
+    if (retryAfterSeconds > 0) return { retryAfterSeconds };
     const receivedAt = now();
     const challengeId = challenge.id;
     team.lastSubmittedAt = receivedAt;
@@ -112,7 +116,7 @@ export function createMockGame({ now, judgeDelayMs }) {
       }
     }, judgeDelayMs).unref();
 
-    return attempt;
+    return { attempt };
   }
 
   return {
@@ -121,7 +125,7 @@ export function createMockGame({ now, judgeDelayMs }) {
     selectLanguage,
     challenges,
     findChallenge,
-    challengeProgress,
+    solvedChallenges,
     active,
     currentRound,
     progress,
@@ -134,7 +138,6 @@ export function createMockGame({ now, judgeDelayMs }) {
     findSubmission: (team, id) => team.attempts.find(attempt => String(attempt.id) === id),
     submissionHistory: (team, challengeId) =>
       team.attempts.filter(attempt => attempt.challengeId === challengeId).reverse(),
-    cooldownSeconds,
     queueSubmission,
   };
 }

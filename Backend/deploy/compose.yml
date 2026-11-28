@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: bughunt
+      POSTGRES_DB: bughunt
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a random hex value}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U bughunt -d bughunt"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  setup:
+    profiles: ["setup"]
+    build: ..
+    command: ["node", "setup-db.js"]
+    environment:
+      DATABASE_URL: postgres://bughunt:${POSTGRES_PASSWORD}@postgres:5432/bughunt
+      CONTEST_FILE: /contest/contest.json
+    volumes:
+      - ${CONTEST_FILE_PATH:-./contest.local.json}:/contest/contest.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: ..
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      TRUST_PROXY: "1"
+      DATABASE_URL: postgres://bughunt:${POSTGRES_PASSWORD}@postgres:5432/bughunt
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+    init: true
+    restart: unless-stopped
+
+  worker:
+    build: ..
+    command: ["node", "worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://bughunt:${POSTGRES_PASSWORD}@postgres:5432/bughunt
+      JUDGE0_URL: ${JUDGE0_URL:?Set a private Judge0 URL}
+      JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
+      JUDGE_WORKERS: ${JUDGE_WORKERS:-2}
+    depends_on:
+      api:
+        condition: service_healthy
+    stop_grace_period: 60s
+    init: true
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set the API domain}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  database:
+  certificates:

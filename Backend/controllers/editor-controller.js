@@ -3,9 +3,17 @@ import { challengeDetailView, challengeSummaryView } from '../views/api-view.js'
 
 export function createEditorController(game) {
   return {
-    list({ team }, res) {
+    async requireRoundStarted(_req, res, next) {
+      if ((await game.currentRound()).status === 'scheduled') {
+        return error(res, 403, 'round_not_running', 'Questions open when the round starts.');
+      }
+      next();
+    },
+
+    async list({ team }, res) {
+      const solved = await game.solvedChallenges(team);
       return res.json(game.challenges.map(challenge =>
-        challengeSummaryView(challenge, game.challengeProgress(team, challenge.id))));
+        challengeSummaryView(challenge, { language: team.language, solved: solved.has(challenge.id) })));
     },
 
     loadChallenge(req, res, next) {
@@ -14,8 +22,9 @@ export function createEditorController(game) {
       next();
     },
 
-    detail({ team, challenge }, res) {
-      return res.json(challengeDetailView(challenge, game.challengeProgress(team, challenge.id)));
+    async detail({ team, challenge }, res) {
+      const solved = await game.solvedChallenges(team);
+      return res.json(challengeDetailView(challenge, { language: team.language, solved: solved.has(challenge.id) }));
     },
 
     requireDraftLanguage(req, res, next) {
@@ -25,21 +34,21 @@ export function createEditorController(game) {
       next();
     },
 
-    readDraft({ team, challenge }, res) {
-      const code = game.readDraft(team, challenge.id);
+    async readDraft({ team, challenge }, res) {
+      const code = await game.readDraft(team, challenge.id);
       if (code === undefined) return error(res, 404, 'not_found', 'No saved draft.');
       return res.json({ code });
     },
 
-    saveDraft(req, res) {
+    async saveDraft(req, res) {
       const code = req.body?.code;
       if (!validateCode(res, code)) return;
-      game.saveDraft(req.team, req.challenge.id, code);
+      await game.saveDraft(req.team, req.challenge.id, code);
       return res.sendStatus(204);
     },
 
-    deleteDraft({ team, challenge }, res) {
-      game.deleteDraft(team, challenge.id);
+    async deleteDraft({ team, challenge }, res) {
+      await game.deleteDraft(team, challenge.id);
       return res.sendStatus(204);
     },
   };
