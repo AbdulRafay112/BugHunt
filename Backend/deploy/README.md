@@ -34,7 +34,11 @@ Set Postman's base URL to http://localhost:8080/api. Use the team code and chall
 
 ### Measure capacity
 
-From the Backend directory, set TEST_DATABASE_URL to a disposable PostgreSQL database and run `node load-test.js`. It starts its own loopback API, creates 120 test teams in a temporary schema, measures the login and simultaneous submission times, and checks that all receipts and scores are accounted for. To exercise the real runner, set JUDGE0_URL and, if required, JUDGE0_AUTH_TOKEN. Otherwise, the verdict timing uses a simulated judge. The test uses short sample programs and two tests per submission. Repeat on the intended event machine with the final questions and languages before deciding whether its judging capacity is sufficient.
+From the Backend directory, set TEST_DATABASE_URL to a disposable PostgreSQL database and run `npm run test:load` (`npm.cmd run test:load` on Windows PowerShell). It starts its own loopback API, creates 120 test teams in a temporary schema, measures the login and simultaneous submission times, and checks that all receipts and scores are accounted for. To exercise the real runner, set JUDGE0_URL and, if required, JUDGE0_AUTH_TOKEN. Otherwise, the verdict timing uses a simulated judge. The test uses short sample programs and two tests per submission. Repeat on the intended event machine with the final questions and languages before deciding whether its judging capacity is sufficient.
+
+### Check the C++ question bank
+
+Keep the team-provided question archive outside the repository. Extract it into a private folder with the question IDs directly inside it. From the Backend directory, run `node validate-cpp-bank.js <folder> --inventory` to check that the expected source files and matching test inputs and outputs are present. After the live Judge0 smoke test passes, configure JUDGE0_URL and JUDGE0_AUTH_TOKEN and run the same command without `--inventory`. It checks each corrected program against all its tests and checks that each original program fails at least one test. The report prints only question IDs and verdicts.
 
 ## Configure the server
 
