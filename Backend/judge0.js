@@ -28,10 +28,11 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token' }) {
         source_code: encode(job.code),
         stdin: encode(test.input),
         expected_output: encode(test.expectedOutput),
+        ...(job.language === 'cpp' && { compiler_options: '-std=c++17' }),
         enable_network: false,
         cpu_time_limit: 2,
         wall_time_limit: 5,
-        memory_limit: 256 * 1024,
+        memory_limit: 256000,
       },
     });
     if (typeof token !== 'string' || !token) throw new Error('Judge0 did not return a token.');
