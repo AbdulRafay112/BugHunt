@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { transaction } from '../postgres.js';
+import { MAX_JUDGE_DURATION_MS } from '../judge0.js';
+
+const leaseSeconds = Math.ceil(MAX_JUDGE_DURATION_MS / 1000) + 30;
 
 export function createJudgingQueue(pool) {
   return {
@@ -16,10 +19,10 @@ export function createJudgingQueue(pool) {
           ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE bughunt_submission s SET status = 'running', attempts = s.attempts + 1,
-          lease_token = $1, lease_until = now() + interval '90 seconds'
+          lease_token = $1, lease_until = now() + $2 * interval '1 second'
         FROM next, bughunt_challenge c
         WHERE s.id = next.id AND c.id = s.challenge_id
-        RETURNING s.id, s.team_id, s.challenge_id, s.language, s.code, s.attempts, c.content`, [lease]);
+        RETURNING s.id, s.team_id, s.challenge_id, s.language, s.code, s.attempts, c.content`, [lease, leaseSeconds]);
       return job && { ...job, lease };
     },
 

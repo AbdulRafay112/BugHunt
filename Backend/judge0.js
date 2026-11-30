@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const languageIds = { cpp: 54, python: 71, java: 62 };
 const encode = text => Buffer.from(text, 'utf8').toString('base64');
+export const MAX_JUDGE_DURATION_MS = 120000;
 
 export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token' }) {
   const base = new URL(url);
@@ -30,8 +31,8 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token' }) {
         expected_output: encode(test.expectedOutput),
         ...(job.language === 'cpp' && { compiler_options: '-std=c++17' }),
         enable_network: false,
-        cpu_time_limit: 2,
-        wall_time_limit: 5,
+        cpu_time_limit: job.language === 'java' ? 5 : 2,
+        wall_time_limit: job.language === 'java' ? 12 : 5,
         memory_limit: 256000,
       },
     });
@@ -51,7 +52,7 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token' }) {
 
   return {
     async judge(job) {
-      const signal = AbortSignal.timeout(45000);
+      const signal = AbortSignal.timeout(job.language === 'java' ? MAX_JUDGE_DURATION_MS : 45000);
       let status = 'accepted';
       let passed = 0;
       for (const test of job.content.tests) {

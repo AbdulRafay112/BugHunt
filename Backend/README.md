@@ -1,5 +1,7 @@
 # Bug Hunt mock API
 
+Frontend teammates can start with the [frontend integration and laptop rehearsal guide](FRONTEND-INTEGRATION.md).
+
 The commands below start the in-memory demo. For the persistent API and Judge0 worker, see [deployment](deploy/README.md). Set `TEST_DATABASE_URL` to run the PostgreSQL integration test in a disposable schema alongside the regular mock test.
 
 Run these commands from the Backend directory with Node.js 20 or newer.
