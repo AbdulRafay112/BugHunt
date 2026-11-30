@@ -40,6 +40,8 @@ From the Backend directory, set TEST_DATABASE_URL to a disposable PostgreSQL dat
 
 Keep the team-provided question archive outside the repository. Extract it into a private folder with the question IDs directly inside it. From the Backend directory, run `node validate-cpp-bank.js <folder> --inventory` to check that the expected source files and matching test inputs and outputs are present. After the live Judge0 smoke test passes, configure JUDGE0_URL and JUDGE0_AUTH_TOKEN and run the same command without `--inventory`. It checks each corrected program against all its tests and checks that each original program fails at least one test. The report prints only question IDs and verdicts.
 
+With DATABASE_URL set, run `node import-cpp-bank.js <folder> [metadata.json]` to load the bank into `bughunt_cpp_question_bank`. Metadata is keyed by question ID and can hold titles and player-facing descriptions. The import is transactional and can be run again. Active contests still read `bughunt_challenge`. The first input/output pair is the archive sample.
+
 ## Configure the server
 
 1. Install Docker and Compose on the API server. Configure DNS for the API domain. Allow HTTPS and HTTP for Caddy. PostgreSQL and the API container have no published ports.
