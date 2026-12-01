@@ -1,0 +1,87 @@
+import { readFile } from 'node:fs/promises';
+import { transaction } from '../postgres.js';
+
+const minute = 60_000;
+const intermission = 15 * minute;
+
+export async function prepareRounds(client) {
+  await client.query('SELECT pg_advisory_xact_lock(19701251)');
+  const { rows: [migration] } = await client.query(
+    "SELECT to_regclass('bughunt_round_action') IS NOT NULL AS applied");
+  if (migration.applied) return;
+  await client.query(await readFile(new URL('../db/round-controls.sql', import.meta.url), 'utf8'));
+}
+
+async function roundState(client) {
+  const { rows: [first, second] } = await client.query(`
+    SELECT id, started_at, ends_at, paused_at, clock.now
+    FROM bughunt_round CROSS JOIN (SELECT clock_timestamp() AS now) clock ORDER BY id`);
+  if (!first || !second) throw new Error('Run the competition setup command before starting the API.');
+
+  const now = first.now;
+  const breakEndsAt = first.ends_at && new Date(first.ends_at.getTime() + intermission);
+  const round = first.ends_at && !first.paused_at && now >= first.ends_at ? second : first;
+  let status = 'scheduled';
+  if (round.id === 2 && now < breakEndsAt) status = 'intermission';
+  else if (round.paused_at) status = 'paused';
+  else if (round.started_at && now >= round.started_at) status = now < round.ends_at ? 'running' : 'ended';
+
+  return {
+    roundNo: round.id, status, startedAt: round.started_at, endsAt: round.ends_at,
+    serverTime: now, pausedAt: round.paused_at,
+    intermissionEndsAt: round.id === 2 ? breakEndsAt : null,
+  };
+}
+
+export function createRoundControls(pool, challenges) {
+  return {
+    currentRound: () => roundState(pool),
+    changeRound(roundNo, action, minutes, expectedEndsAt) {
+      return transaction(pool, async client => {
+        await client.query('SELECT id FROM bughunt_round ORDER BY id FOR UPDATE');
+        const state = await roundState(client);
+        const { startedAt, endsAt, serverTime, pausedAt, status } = state;
+        if (state.roundNo !== roundNo) return { conflict: 'That round is not current.' };
+        let start = startedAt;
+        let end = endsAt;
+        let paused = pausedAt;
+        switch (action) {
+          case 'start':
+            if (status === 'running' || status === 'paused') return { state };
+            if (status !== 'scheduled') return { conflict: 'The round cannot start now.' };
+            if (!challenges.some(challenge => challenge.roundId === roundNo)) {
+              return { conflict: 'Load this round’s questions before starting it.' };
+            }
+            start = serverTime;
+            end = new Date(serverTime.getTime() + 60 * minute);
+            break;
+          case 'pause':
+            if (status === 'paused') return { state };
+            if (status !== 'running') return { conflict: 'Only a running round can be paused.' };
+            paused = serverTime;
+            break;
+          case 'resume':
+            if (status !== 'paused') return { conflict: 'Only a paused round can be resumed.' };
+            end = new Date(endsAt.getTime() + (serverTime - pausedAt));
+            paused = null;
+            break;
+          case 'extend':
+            if (status !== 'paused' && status !== 'running') {
+              return { conflict: 'Start the round before extending it.' };
+            }
+            if (Date.parse(expectedEndsAt) !== endsAt.getTime()) {
+              return { conflict: 'The deadline changed. Refresh the round before extending it.' };
+            }
+            end = new Date(endsAt.getTime() + minutes * minute);
+            break;
+        }
+        await client.query('UPDATE bughunt_round SET started_at = $2, ends_at = $3, paused_at = $4 WHERE id = $1',
+          [roundNo, start, end, paused]);
+        await client.query(`
+          INSERT INTO bughunt_round_action (round_id, action, performed_at, previous_ends_at, ends_at)
+          VALUES ($1, $2, $3, $4, $5)`, [roundNo, action, serverTime, endsAt, end]);
+        return { state: await roundState(client) };
+      });
+    },
+  };
+}

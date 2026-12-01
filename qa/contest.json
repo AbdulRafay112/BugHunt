@@ -1,0 +1,151 @@
+{
+  "teams": [
+    {
+      "name": "QA Team 01",
+      "accessCode": "BugHunt-QA-Team-01-Only"
+    },
+    {
+      "name": "QA Team 02",
+      "accessCode": "BugHunt-QA-Team-02-Only"
+    },
+    {
+      "name": "QA Team 03",
+      "accessCode": "BugHunt-QA-Team-03-Only"
+    },
+    {
+      "name": "QA Team 04",
+      "accessCode": "BugHunt-QA-Team-04-Only"
+    },
+    {
+      "name": "QA Team 05",
+      "accessCode": "BugHunt-QA-Team-05-Only"
+    },
+    {
+      "name": "QA Team 06",
+      "accessCode": "BugHunt-QA-Team-06-Only"
+    },
+    {
+      "name": "QA Team 07",
+      "accessCode": "BugHunt-QA-Team-07-Only"
+    },
+    {
+      "name": "QA Team 08",
+      "accessCode": "BugHunt-QA-Team-08-Only"
+    },
+    {
+      "name": "QA Team 09",
+      "accessCode": "BugHunt-QA-Team-09-Only"
+    },
+    {
+      "name": "QA Team 10",
+      "accessCode": "BugHunt-QA-Team-10-Only"
+    },
+    {
+      "name": "QA Team 11",
+      "accessCode": "BugHunt-QA-Team-11-Only"
+    },
+    {
+      "name": "QA Team 12",
+      "accessCode": "BugHunt-QA-Team-12-Only"
+    },
+    {
+      "name": "QA Team 13",
+      "accessCode": "BugHunt-QA-Team-13-Only"
+    },
+    {
+      "name": "QA Team 14",
+      "accessCode": "BugHunt-QA-Team-14-Only"
+    },
+    {
+      "name": "QA Team 15",
+      "accessCode": "BugHunt-QA-Team-15-Only"
+    },
+    {
+      "name": "QA Team 16",
+      "accessCode": "BugHunt-QA-Team-16-Only"
+    },
+    {
+      "name": "QA Team 17",
+      "accessCode": "BugHunt-QA-Team-17-Only"
+    },
+    {
+      "name": "QA Team 18",
+      "accessCode": "BugHunt-QA-Team-18-Only"
+    },
+    {
+      "name": "QA Team 19",
+      "accessCode": "BugHunt-QA-Team-19-Only"
+    },
+    {
+      "name": "QA Team 20",
+      "accessCode": "BugHunt-QA-Team-20-Only"
+    },
+    {
+      "name": "QA Team 21",
+      "accessCode": "BugHunt-QA-Team-21-Only"
+    },
+    {
+      "name": "QA Team 22",
+      "accessCode": "BugHunt-QA-Team-22-Only"
+    },
+    {
+      "name": "QA Team 23",
+      "accessCode": "BugHunt-QA-Team-23-Only"
+    },
+    {
+      "name": "QA Team 24",
+      "accessCode": "BugHunt-QA-Team-24-Only"
+    },
+    {
+      "name": "QA Team 25",
+      "accessCode": "BugHunt-QA-Team-25-Only"
+    },
+    {
+      "name": "QA Team 26",
+      "accessCode": "BugHunt-QA-Team-26-Only"
+    },
+    {
+      "name": "QA Team 27",
+      "accessCode": "BugHunt-QA-Team-27-Only"
+    },
+    {
+      "name": "QA Team 28",
+      "accessCode": "BugHunt-QA-Team-28-Only"
+    },
+    {
+      "name": "QA Team 29",
+      "accessCode": "BugHunt-QA-Team-29-Only"
+    },
+    {
+      "name": "QA Team 30",
+      "accessCode": "BugHunt-QA-Team-30-Only"
+    }
+  ],
+  "challenges": [
+    {
+      "id": 12,
+      "roundNo": 1,
+      "room": "Engine",
+      "title": "Thruster Sum",
+      "difficulty": "easy",
+      "points": 10,
+      "story": "This sample problem verifies the rehearsal data loads.",
+      "expectedBehavior": "Read two integers and print their sum.",
+      "starter": {
+        "python": "a, b = map(int, input().split())\nprint(a * b)",
+        "cpp": "#include <iostream>\nint main() { int a, b; std::cin >> a >> b; std::cout << a * b; }",
+        "java": "import java.util.Scanner;\nclass Main { public static void main(String[] args) { Scanner s = new Scanner(System.in); System.out.println(s.nextInt() * s.nextInt()); } }"
+      },
+      "tests": [
+        {
+          "input": "2 3\n",
+          "expectedOutput": "5\n"
+        },
+        {
+          "input": "-4 6\n",
+          "expectedOutput": "2\n"
+        }
+      ]
+    }
+  ]
+}

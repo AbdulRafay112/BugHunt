@@ -1,0 +1,52 @@
+name: bughunt-qa
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: local-qa-postgres-only
+      POSTGRES_DB: bughunt_qa
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U qa -d bughunt_qa"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - rehearsal:/var/lib/postgresql/data
+  seed:
+    build: ./Backend
+    command: ["node", "setup-db.js", "--if-empty"]
+    environment:
+      DATABASE_URL: postgres://qa:local-qa-postgres-only@postgres:5432/bughunt_qa
+      CONTEST_FILE: /fixtures/contest.json
+    volumes:
+      - ./qa/contest.json:/fixtures/contest.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    build: ./Backend
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      DATABASE_URL: postgres://qa:local-qa-postgres-only@postgres:5432/bughunt_qa
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  web:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:8085:80"
+    volumes:
+      - ./Frontend:/usr/share/nginx/html:ro
+      - ./qa/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  rehearsal:

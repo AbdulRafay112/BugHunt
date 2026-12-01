@@ -13,7 +13,9 @@ const origins = (process.env.CORS_ORIGINS ?? (production ? '' : 'http://localhos
 const pool = DATABASE_URL && createPool(DATABASE_URL);
 const game = pool ? await createPostgresGame(pool) : undefined;
 const trustProxy = process.env.TRUST_PROXY === '1' ? 1 : false;
-const server = createApp({ origins, game, trustProxy, limitLogin: production }).listen(port, host, () => {
+const server = createApp({
+  origins, game, trustProxy, limitLogin: production, roundAdminKey: process.env.ROUND_ADMIN_KEY,
+}).listen(port, host, () => {
   console.log(`Bug Hunt ${pool ? 'PostgreSQL' : 'mock'} API listening at ${host}:${port}`);
 });
 for (const signal of ['SIGTERM', 'SIGINT']) {

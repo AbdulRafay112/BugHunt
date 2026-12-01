@@ -50,8 +50,9 @@
   <div class="brand">PRO<span>GENESIS</span>'27 · Bug Hunt</div>
   <nav class="tabs" role="tablist" aria-label="Screens">
     <button class="tab" role="tab" aria-selected="true" aria-controls="s-login" id="t-login">Login and rules</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="s-arena" id="t-arena">Arena</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="s-board" id="t-board">Leaderboard</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="s-entry" id="t-entry" hidden>Team lobby</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="s-arena" id="t-arena" hidden>Prototype arena</button>
+    <button class="tab" role="tab" aria-selected="false" aria-controls="s-board" id="t-board" hidden>Prototype leaderboard</button>
   </nav>
 </header>
 
@@ -76,8 +77,8 @@
         <ul class="rules">
           <li class="key"><strong>Zero AI.</strong> No ChatGPT, Copilot, Claude, or any AI tool. Tab switching is detected and recorded.</li>
           <li><strong>Languages:</strong> C++, Python, or Java. Core and standard libraries only.</li>
-          <li><strong>Round 01, Hull Breach Triage:</strong> 10 to 12 short programs, 60 minutes. PF bugs.</li>
-          <li><strong>Round 02, Core Meltdown:</strong> 4 to 5 linked failures, 75 minutes. OOP bugs. Wrong deployments cost time penalties.</li>
+          <li><strong>Round 1:</strong> 60 minutes.</li>
+          <li><strong>Round 2:</strong> 60 minutes of ship repairs, following a 15-minute break.</li>
         </ul>
       </div>
 
@@ -90,12 +91,34 @@
               <input type="text" id="teamName" placeholder="e.g. Falcon Crew" />
             </label>
             <label>Team code
-              <input type="text" id="teamCode" placeholder="Code from your registration email" />
+              <input type="password" id="teamCode" placeholder="Enter your team access code" />
             </label>
           </div>
           <button class="primary" type="submit">Enter the arena</button>
           <div class="err" id="loginErr" role="alert"></div>
         </form>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" id="s-entry" role="tabpanel" aria-labelledby="t-entry">
+    <div class="stack">
+      <div class="card">
+        <div class="label">Team lobby</div>
+        <h1 id="entryTeam">Welcome</h1>
+        <form id="languageForm" hidden>
+          <label for="teamLanguage">Choose the language your team will use</label>
+          <select id="teamLanguage" required>
+            <option value="">Select a language</option>
+            <option value="cpp">C++</option>
+            <option value="python">Python</option>
+            <option value="java">Java</option>
+          </select>
+          <p class="muted">Your team’s language is locked after confirmation.</p>
+          <button class="primary" type="submit">Confirm language</button>
+        </form>
+        <p id="entryStatus" role="status"></p>
+        <button type="button" id="signOut">Sign out</button>
       </div>
     </div>
   </section>

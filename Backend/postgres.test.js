@@ -9,7 +9,8 @@ import { createJudge0 } from './judge0.js';
 import { hashCode } from './models/credentials.js';
 import { createJudgingQueue } from './models/judging-queue.js';
 import { createPostgresGame } from './models/postgres-game.js';
-import { createPool } from './postgres.js';
+import { prepareRounds } from './models/rounds.js';
+import { createPool, transaction } from './postgres.js';
 
 const database = process.env.TEST_DATABASE_URL;
 
@@ -20,7 +21,7 @@ async function listen(server, t) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { skip: !database }, async t => {
+async function isolatedPool(t) {
   const admin = createPool(database);
   const schema = 'bughunt_test_' + randomUUID().replaceAll('-', '');
   const url = new URL(database);
@@ -33,9 +34,28 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
   });
   await admin.query('CREATE SCHEMA ' + schema);
   await pool.query(await readFile(new URL('./db/schema.sql', import.meta.url), 'utf8'));
-  await pool.query(`INSERT INTO bughunt_round VALUES (1, now() - interval '1 minute', now() + interval '1 hour')`);
   await pool.query('INSERT INTO bughunt_team (name, code_hash) VALUES ($1,$2)',
     ['Nova Squad', await hashCode('local-test-unique-code')]);
+  return pool;
+}
+
+function requestFrom(api) {
+  return async (path, method, body, token) => {
+    const response = await fetch(api + '/api' + path, {
+      method,
+      headers: {
+        ...(body && { 'Content-Type': 'application/json' }),
+        ...(token && { Authorization: 'Bearer ' + token }),
+      },
+      body: body && JSON.stringify(body),
+    });
+    return { status: response.status, body: response.status === 204 ? null : await response.json() };
+  };
+}
+
+test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await pool.query(`INSERT INTO bughunt_round VALUES (1, now() - interval '1 minute', now() + interval '1 hour')`);
   await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{
     title: 'Thruster Sum', points: 10, starter: { python: 'print(0)' },
     sampleTests: [{ input: '2 3', expectedOutput: '5' }],
@@ -56,17 +76,7 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
   });
   const judge = createJudge0({ url: await listen(fakeJudge, t) });
   const api = await listen(createServer(createApp({ game: await createPostgresGame(pool) })), t);
-  async function request(path, method, body, token) {
-    const response = await fetch(api + '/api' + path, {
-      method,
-      headers: {
-        ...(body && { 'Content-Type': 'application/json' }),
-        ...(token && { Authorization: 'Bearer ' + token }),
-      },
-      body: body && JSON.stringify(body),
-    });
-    return { status: response.status, body: response.status === 204 ? null : await response.json() };
-  }
+  const request = requestFrom(api);
 
   const login = await request('/auth/login', 'POST', { teamName: 'Nova Squad', accessCode: 'local-test-unique-code' });
   assert.equal(login.status, 200);
@@ -111,4 +121,140 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
   }
   assert.equal((await rebuilt.findSubmission(team, String(retry.body.submissionId))).status, 'internal_error');
   assert.equal((await rebuilt.summary(team)).wrongSubmissions, 0);
+});
+
+test('Organizers control the round clock and teams can only enter the open round', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await transaction(pool, prepareRounds);
+  await pool.query('INSERT INTO bughunt_round (id) VALUES (1)');
+  await pool.query(`INSERT INTO bughunt_challenge (id, position, content, round_id)
+    VALUES (12, 1, $1, 1), (22, 1, $1, 2)`, [{
+    title: 'Example', points: 10, starter: { python: 'print(0)' },
+    sampleTests: [], tests: [{ input: '', expectedOutput: '5' }],
+  }]);
+  const roundAdminKey = randomUUID();
+  const game = await createPostgresGame(pool);
+  const request = requestFrom(await listen(createServer(createApp({ game, roundAdminKey })), t));
+  const { body: { token } } = await request('/auth/login', 'POST',
+    { teamName: 'Nova Squad', accessCode: 'local-test-unique-code' });
+  await request('/me/language', 'PUT', { language: 'python' }, token);
+  const status = () => request('/rounds/current', 'GET', null, token);
+  const change = (round, action, data = {}, key = roundAdminKey) =>
+    request(`/admin/rounds/${round}/${action}`, 'POST', data, key);
+  const list = () => request('/challenges', 'GET', null, token);
+  const submission = (challengeId, idempotencyKey) =>
+    request('/submissions', 'POST', { challengeId, idempotencyKey, code: 'print(5)', language: 'python' }, token);
+
+  assert.equal((await status()).body.status, 'scheduled');
+  assert.equal((await list()).status, 403);
+  assert.equal((await change(1, 'start', {}, token)).status, 401);
+  assert.equal((await change(2, 'start')).status, 409);
+  const starts = await Promise.all([change(1, 'start'), change(1, 'start')]);
+  assert.ok(starts.every(result => result.status === 200 && result.body.status === 'running'));
+  const { startedAt, endsAt } = starts[0].body;
+  assert.equal(Date.parse(endsAt) - Date.parse(startedAt), 60 * 60_000);
+  assert.equal(starts[1].body.endsAt, endsAt);
+  assert.deepEqual((await list()).body.map(question => question.id), [12]);
+  assert.equal((await request('/challenges/22', 'GET', null, token)).status, 404);
+  assert.equal((await submission(22, 'early-r2')).status, 404);
+  const accepted = await submission(12, 'before-break');
+  assert.equal(accepted.status, 202);
+
+  assert.equal((await change(1, 'pause')).body.status, 'paused');
+  assert.equal((await submission(12, 'paused')).status, 403);
+  const rebuilt = await createPostgresGame(pool);
+  assert.equal((await rebuilt.currentRound()).status, 'paused');
+  await pool.query("UPDATE bughunt_round SET started_at = started_at - interval '2 minutes', paused_at = paused_at - interval '1 minute' WHERE id = 1");
+  const resumed = (await change(1, 'resume')).body;
+  assert.equal(resumed.status, 'running');
+  assert.ok(Date.parse(resumed.endsAt) - Date.parse(endsAt) >= 60_000);
+  assert.equal((await change(1, 'extend', { minutes: 5, expectedEndsAt: resumed.endsAt })).status, 200);
+  assert.equal((await change(1, 'extend', { minutes: 5, expectedEndsAt: resumed.endsAt })).status, 409);
+  assert.equal((await pool.query('SELECT count(*)::int AS actions FROM bughunt_round_action')).rows[0].actions, 4);
+
+  await pool.query(`UPDATE bughunt_round SET started_at = now() - interval '61 minutes',
+    ends_at = now() - interval '1 minute' WHERE id = 1`);
+  const cooldown = (await status()).body;
+  assert.equal(cooldown.status, 'intermission');
+  assert.equal(cooldown.roundNo, 2);
+  assert.ok(Date.parse(cooldown.intermissionEndsAt) > Date.parse(cooldown.serverTime));
+  assert.equal((await list()).status, 403);
+  assert.equal((await submission(12, 'after-time')).status, 403);
+  assert.equal((await submission(12, 'before-break')).body.submissionId, accepted.body.submissionId);
+  assert.equal((await change(2, 'start')).status, 409);
+  const queue = createJudgingQueue(pool);
+  await queue.finish(await queue.claim(), { status: 'accepted', passed: 1 });
+
+  await pool.query(`UPDATE bughunt_round SET started_at = now() - interval '76 minutes',
+    ends_at = now() - interval '16 minutes' WHERE id = 1`);
+  assert.equal((await status()).body.status, 'scheduled');
+  assert.equal((await change(2, 'start')).body.status, 'running');
+  assert.deepEqual((await list()).body.map(question => question.id), [22]);
+  assert.equal((await submission(12, 'past-round')).status, 404);
+  await pool.query("UPDATE bughunt_submission SET submitted_at = now() - interval '10 seconds'");
+  assert.equal((await submission(22, 'round-two')).status, 202);
+  await queue.finish(await queue.claim(), { status: 'accepted', passed: 1 });
+  const [standing] = (await request('/public/leaderboard', 'GET')).body;
+  assert.equal(standing.round1Points, 10);
+  assert.equal(standing.round2Points, 10);
+  assert.equal(standing.totalPoints, 20);
+  await pool.query(`UPDATE bughunt_round SET started_at = now() - interval '61 minutes',
+    ends_at = now() - interval '1 minute' WHERE id = 2`);
+  assert.equal((await status()).body.status, 'ended');
+  assert.equal((await submission(22, 'event-over')).status, 403);
+});
+
+test('Organizer code replacement revokes only the affected team’s sessions and preserves its work', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await pool.query(`INSERT INTO bughunt_round VALUES (1, now() - interval '1 minute', now() + interval '1 hour')`);
+  await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{
+    title: 'Example', points: 10, starter: { python: 'print(0)' },
+    sampleTests: [], tests: [{ input: '', expectedOutput: '5' }],
+  }]);
+  await pool.query('INSERT INTO bughunt_team (name, code_hash) VALUES ($1,$2)',
+    ['Other Squad', await hashCode('another-team-code')]);
+  const roundAdminKey = randomUUID();
+  const game = await createPostgresGame(pool);
+  const request = requestFrom(await listen(createServer(createApp({ game, roundAdminKey })), t));
+  const signIn = (accessCode, teamName = 'Nova Squad') =>
+    request('/auth/login', 'POST', { teamName, accessCode });
+  const oldCode = 'local-test-unique-code';
+  const first = (await signIn(oldCode)).body;
+  const second = (await signIn(oldCode)).body;
+  const other = (await signIn('another-team-code', 'Other Squad')).body;
+  await request('/me/language', 'PUT', { language: 'python' }, first.token);
+  assert.equal((await request('/drafts/12/python', 'PUT', { code: 'print(5)' }, first.token)).status, 204);
+  const receipt = await request('/submissions', 'POST',
+    { challengeId: 12, language: 'python', code: 'print(5)', idempotencyKey: 'first-submit' }, first.token);
+  assert.equal(receipt.status, 202);
+  const queue = createJudgingQueue(pool);
+  await queue.finish(await queue.claim(), { status: 'accepted', passed: 1 });
+  const path = '/admin/teams/' + first.team.id + '/replace-code';
+  const change = { expectedVersion: 1, reason: 'Team reported a lost code' };
+  assert.equal((await request('/admin/teams', 'GET', null, first.token)).status, 401);
+  assert.equal((await request(path, 'POST', change, first.token)).status, 401);
+  const teams = (await request('/admin/teams', 'GET', null, roundAdminKey)).body;
+  assert.deepEqual(teams[0], { id: first.team.id, name: 'Nova Squad', language: 'python', codeVersion: 1 });
+
+  const replacements = await Promise.all([
+    request(path, 'POST', change, roundAdminKey),
+    request(path, 'POST', change, roundAdminKey),
+  ]);
+  assert.deepEqual(replacements.map(item => item.status).sort(), [200, 409]);
+  const { team, accessCode } = replacements.find(item => item.status === 200).body;
+  assert.equal(team.codeVersion, 2);
+  assert.equal((await signIn(oldCode)).status, 401);
+  for (const token of [first.token, second.token]) {
+    assert.equal((await request('/me', 'GET', null, token)).status, 401);
+  }
+  assert.equal((await request('/me', 'GET', null, other.token)).status, 200);
+  const restored = await signIn(accessCode);
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.team.language, 'python');
+  const { token } = restored.body;
+  assert.equal((await request('/drafts/12/python', 'GET', null, token)).body.code, 'print(5)');
+  assert.equal((await request('/submissions/' + receipt.body.submissionId, 'GET', null, token)).body.status, 'accepted');
+  assert.equal((await game.standings())[0].totalPoints, 10);
+  const audits = (await pool.query('SELECT team_id, code_version, reason FROM bughunt_team_code_change')).rows;
+  assert.deepEqual(audits, [{ team_id: first.team.id, code_version: 2, reason: change.reason }]);
 });

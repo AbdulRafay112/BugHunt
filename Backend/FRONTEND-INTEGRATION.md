@@ -3,8 +3,10 @@
 Connect the frontend to this flow first.
 
 ```text
-Sign in → choose one language → load the round and rooms
-    → open Engine → edit or restore a draft → submit → check the verdict
+Sign in → choose one language → wait for organizers → Round 1 (60 min)
+    → break (15 min) → wait for Round 2 → Round 2 (60 min) → results
+
+Within either round: pick a room → edit or restore a draft → submit → check the verdict
 ```
 
 ## Connect to the laptop
@@ -44,7 +46,7 @@ Paths below are relative to the API base URL. Team requests need the token.
 | `POST /auth/login` | Public JSON body with `teamName`, `accessCode`. | `{token, team: {id, name, language}}`. |
 | `GET /me` | Team token. | `{id, name, language}`. |
 | `PUT /me/language` | `{language}`. | The updated team object. |
-| `GET /rounds/current` | Team token. | `{roundNo, status, startedAt, endsAt, serverTime}`. Timestamps are UTC. Status is `scheduled`, `running`, or `ended`. |
+| `GET /rounds/current` | Team token. | `{roundNo, status, startedAt, endsAt, serverTime, pausedAt, intermissionEndsAt}` on the PostgreSQL API. All timestamps are UTC. Before a manual start, `startedAt` and `endsAt` are null. |
 | `GET /me/summary` | Team token. | `{assigned, solved, points, wrongSubmissions, tabSwitches, penaltySeconds}`. |
 | `GET /challenges` | Team token and chosen language. | Array of `{id, position, room, title, difficulty, points, status, languages}`. A list item's `languages` is an array of strings. |
 | `GET /challenges/:id` | Team token and ID from the room list. | The room fields plus `story`, `expectedBehavior`, and `sampleTests` as an array of `{input, expectedOutput}`. In this response, `languages` contains `{language, buggyCode}` objects. |
@@ -58,7 +60,68 @@ Paths below are relative to the API base URL. Team requests need the token.
 | `GET /public/leaderboard` | Public. | Same standings array for the projector. |
 | `GET /public/progress` | Public. | Array of `{teamId, teamName, cleared, assigned}`. |
 
-Use `serverTime` with `endsAt` to show the countdown. The backend makes the final decision about whether it can accept a submission. Use the challenge list to build the rooms and progress display. The rehearsal uses five sample questions. Keep the room count driven by the API while the organizers decide the final round rules.
+| `status` | What teams see |
+|---|---|
+| `scheduled` | “Waiting for Round 1 to start” or “Waiting for Round 2 to start,” using `roundNo`. |
+| `running` | Load `GET /challenges` for this round. Let teams switch freely between rooms and submit. Count down from `endsAt - serverTime`. |
+| `paused` | Keep the editor available and disable Submit. Display the time remaining at the pause using `endsAt - pausedAt`. |
+| `intermission` | Show the break countdown using `intermissionEndsAt - serverTime`. Round 2 is next. Hide the question list and keep checking for round updates. |
+| `ended` | Show that the event is over. Keep verdicts and the leaderboard available. |
+
+Poll `GET /rounds/current` about every five seconds while the tab is visible, and refresh immediately when it regains focus. Re-fetch the challenge list when the round opens or changes. The API decides whether a submission arrived in time. An accepted receipt can still receive a verdict after the timer reaches zero. Keep an editor draft in the browser if its last save fails at the round change.
+
+During the break, this response would show five minutes remaining.
+
+```json
+{
+  "roundNo": 2,
+  "status": "intermission",
+  "startedAt": null,
+  "endsAt": null,
+  "serverTime": "2027-01-15T10:10:00.000Z",
+  "pausedAt": null,
+  "intermissionEndsAt": "2027-01-15T10:15:00.000Z"
+}
+```
+
+### Organizer controls
+
+For Postman rehearsal, use `Authorization: Bearer <organizer key>`. Set the backend's `ROUND_ADMIN_KEY` to a random secret of at least 32 characters. For the web admin panel, sign organizers in to a server-side admin session. Have that server check the organizer's role and call these routes with the key. Keep the key in server-side configuration and use HTTPS. The organizer sign-in and this server-side connection still need to be built for the panel.
+
+| Method and path | JSON body | Behavior |
+|---|---|---|
+| `GET /admin/rounds/current` | None | Reads the round state without a team login. |
+| `POST /admin/rounds/1/start` | None | Opens Round 1 for 60 minutes. Repeating it during the same round keeps its original deadline. |
+| `POST /admin/rounds/2/start` | None | Opens Round 2 for 60 minutes once the break has elapsed and Round 2 questions are loaded. This control is available for rehearsal while the automatic versus manual rule is pending. |
+| `POST /admin/rounds/:roundNo/pause` | None | Pauses the clock and submission intake during an incident. Previously accepted work remains queued. |
+| `POST /admin/rounds/:roundNo/resume` | None | Restores the time that was left when organizers paused. |
+| `POST /admin/rounds/:roundNo/extend` | `{"minutes":5,"expectedEndsAt":"<current endsAt>"}` | Adds time for all teams in the current round. A stale deadline returns `409`, so retrying the same request cannot extend the round twice. |
+| `GET /admin/teams` | None | Lists teams with `id`, `name`, `language`, and `codeVersion`. |
+| `POST /admin/teams/:teamId/replace-code` | `{"expectedVersion":1,"reason":"Team reported a lost code"}` | Generates a new code, signs this team out on every device, and returns the new code once. Drafts, submissions, scores, language, and the round clock are preserved. |
+
+On the **Teams** page, let organizers search by team name and confirm which team they are helping. The confirmation step should explain that all of that team's devices will be signed out and ask for a short reason. After the request succeeds, provide a copy button and share the replacement privately with the team.
+
+```json
+{
+  "team": { "id": 4, "name": "Nova Squad", "language": "cpp", "codeVersion": 2 },
+  "accessCode": "<new code shown once>"
+}
+```
+
+Refresh the roster on `409 code_conflict` before offering to retry. If the response was lost but the version changed, the previous code is already disabled. Confirm a new replacement to issue a fresh code. Keep the code out of logs, analytics, and browser storage. The backend audit records the team, version, reason, and timestamp. The panel needs individual organizer accounts and its own actor audit to attribute actions to a person.
+
+On the **Event** page, show the current state, countdown, and actions available for it. Keep these recovery actions separate in the interface.
+
+| Incident | Organizer action |
+|---|---|
+| One team lost its code or thinks someone else has it | Verify the team's identity through the registration roster and replace the code. The team signs in again and continues with its existing work. |
+| One team lost time because of a confirmed organizer-side issue | Record the incident for a ruling. Individual time compensation and individual restarts require a competition policy before they become panel actions. |
+| Most teams are blocked, the API is unhealthy, or judging is backing up | Pause while the API is reachable, restore the affected service, and verify a submission and verdict. Resume the existing round once recovery is confirmed. If the API was unreachable during the incident, extension can compensate while the round is current. |
+| A round may need to be rerun for everyone | Preserve the original competition and record an organizer ruling. A fresh run needs its own database and roster setup. The panel has no wipe or full-reset operation. |
+
+For a new organizer-started rehearsal, omit `startsAt` and `endsAt` from the contest input. Assign questions to rounds with `roundNo: 1` or `roundNo: 2` on each question, keeping IDs unique across the contest. The API loads the catalogue at startup. The round clock and organizer action history survive API restarts.
+
+Question counts, balanced team assignments, point values and tie-breaks, the final Round 2 start policy, and event-day capacity are pending. Use the questions returned by the API to build the map and treat current points as rehearsal values.
 
 Example leaderboard row:
 

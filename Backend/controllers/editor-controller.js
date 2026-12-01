@@ -3,22 +3,26 @@ import { challengeDetailView, challengeSummaryView } from '../views/api-view.js'
 
 export function createEditorController(game) {
   return {
-    async requireRoundStarted(_req, res, next) {
-      if ((await game.currentRound()).status === 'scheduled') {
+    async requireRoundStarted(req, res, next) {
+      req.round = await game.currentRound();
+      if (['scheduled', 'intermission'].includes(req.round.status)) {
         return error(res, 403, 'round_not_running', 'Questions open when the round starts.');
       }
       next();
     },
 
-    async list({ team }, res) {
+    async list({ team, round }, res) {
       const solved = await game.solvedChallenges(team);
-      return res.json(game.challenges.map(challenge =>
+      const challenges = game.challenges.filter(challenge => (challenge.roundId ?? 1) === round.roundNo);
+      return res.json(challenges.map(challenge =>
         challengeSummaryView(challenge, { language: team.language, solved: solved.has(challenge.id) })));
     },
 
     loadChallenge(req, res, next) {
       req.challenge = game.findChallenge(req.params.id);
-      if (!req.challenge) return error(res, 404, 'not_found', 'Challenge not found.');
+      if (!req.challenge || (req.challenge.roundId ?? 1) !== req.round.roundNo) {
+        return error(res, 404, 'not_found', 'Challenge not found.');
+      }
       next();
     },
 

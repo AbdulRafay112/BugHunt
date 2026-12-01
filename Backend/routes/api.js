@@ -1,11 +1,14 @@
 import { Router } from 'express';
 import { createArenaController } from '../controllers/arena-controller.js';
 import { createEditorController } from '../controllers/editor-controller.js';
+import { requireOrganizer } from '../controllers/organizer-auth.js';
+import { createRoundAdminController } from '../controllers/round-admin-controller.js';
 import { createSubmissionController } from '../controllers/submission-controller.js';
 import { createTeamController } from '../controllers/team-controller.js';
+import { createTeamRecoveryController } from '../controllers/team-recovery-controller.js';
 import { requireLanguage } from '../http.js';
 
-export function createApiRouter(game) {
+export function createApiRouter(game, roundAdminKey) {
   const router = Router();
   const team = createTeamController(game);
   const arena = createArenaController(game);
@@ -16,6 +19,15 @@ export function createApiRouter(game) {
   router.get('/public/leaderboard', arena.leaderboard);
   router.get('/public/progress', arena.progress);
   router.post('/auth/login', team.login);
+  if (roundAdminKey && game.changeRound) {
+    const rounds = createRoundAdminController(game);
+    const recovery = createTeamRecoveryController(game);
+    router.use('/admin', requireOrganizer(roundAdminKey));
+    router.get('/admin/rounds/current', rounds);
+    router.post('/admin/rounds/:roundNo/:action', rounds);
+    router.get('/admin/teams', recovery.list);
+    router.post('/admin/teams/:teamId/replace-code', recovery.replaceCode);
+  }
 
   router.use(team.authenticate);
   router.get('/me', team.me);

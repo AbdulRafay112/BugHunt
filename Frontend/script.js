@@ -8,16 +8,140 @@
   }
   tabs.forEach(t => t.addEventListener('click', () => showScreen(t.getAttribute('aria-controls'))));
 
-  // ---------- Login: team name and code only ----------
-  document.getElementById('loginForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const err = document.getElementById('loginErr');
-    err.textContent = '';
-    const team = document.getElementById('teamName').value.trim();
-    if (!team) return err.textContent = 'Enter your team name.';
-    if (!document.getElementById('teamCode').value.trim()) return err.textContent = 'Enter your team code.';
-    showScreen('s-arena');
+  // ---------- Database-backed team entry ----------
+  const loginForm = document.getElementById('loginForm');
+  const languageForm = document.getElementById('languageForm');
+  const loginError = document.getElementById('loginErr');
+  const entryStatus = document.getElementById('entryStatus');
+  const entryTab = document.getElementById('t-entry');
+  const codeInput = document.getElementById('teamCode');
+  const languageNames = { cpp: 'C++', python: 'Python', java: 'Java' };
+  const sessionKey = 'bughunt-team-token';
+  let teamToken = sessionStorage.getItem(sessionKey);
+  let lobbyPoll;
+  let lobbyRequest;
+
+  async function api(path, { method = 'GET', body, token = teamToken } = {}) {
+    const response = await fetch('/api' + path, {
+      method, cache: 'no-store',
+      headers: {
+        ...(body && { 'Content-Type': 'application/json' }),
+        ...(token && { Authorization: 'Bearer ' + token }),
+      },
+      body: body && JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      const error = new Error(data?.error?.message ?? 'The Bug Hunt API is unavailable. Please try again.');
+      error.status = response.status;
+      error.code = data?.error?.code;
+      throw error;
+    }
+    return data;
+  }
+
+  function signOut(message = '') {
+    teamToken = null;
+    sessionStorage.removeItem(sessionKey);
+    clearInterval(lobbyPoll);
+    entryTab.hidden = true;
+    loginError.textContent = message;
+    showScreen('s-login');
+  }
+
+  async function showRound(team, token) {
+    if (lobbyRequest === token) return;
+    lobbyRequest = token;
+    try {
+      const round = await api('/rounds/current', { token });
+      if (teamToken !== token) return;
+      const copy = {
+        scheduled: 'Waiting for the organizers to start Round ' + round.roundNo + '.',
+        intermission: 'Intermission. Round 2 opens after the break.',
+        running: 'Round ' + round.roundNo + ' is running. Gameplay is outside this login rehearsal.',
+        paused: 'Round ' + round.roundNo + ' is paused.',
+        ended: 'The event has ended.',
+      };
+      entryStatus.textContent = languageNames[team.language] + ' selected. ' + copy[round.status];
+    } catch (error) {
+      if (teamToken !== token) return;
+      if (error.status === 401) signOut(error.message);
+      else entryStatus.textContent = 'Could not load the round. Retrying…';
+    } finally {
+      if (lobbyRequest === token) lobbyRequest = null;
+    }
+  }
+
+  function enterLobby(team) {
+    document.getElementById('entryTeam').textContent = team.name;
+    languageForm.hidden = Boolean(team.language);
+    entryStatus.textContent = team.language ? 'Loading round status…' : 'Choose a language to continue.';
+    entryTab.hidden = false;
+    showScreen('s-entry');
+    clearInterval(lobbyPoll);
+    if (!team.language) return;
+    const token = teamToken;
+    showRound(team, token);
+    lobbyPoll = setInterval(() => showRound(team, token), 5000);
+  }
+
+  loginForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    loginError.textContent = '';
+    const teamName = document.getElementById('teamName').value.trim();
+    const accessCode = codeInput.value;
+    if (!teamName || !accessCode.trim()) {
+      loginError.textContent = 'Enter your team name and access code.';
+      return;
+    }
+    const button = loginForm.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      const { team, token } = await api('/auth/login', { method: 'POST', body: { teamName, accessCode }, token: null });
+      teamToken = token;
+      sessionStorage.setItem(sessionKey, token);
+      codeInput.value = '';
+      enterLobby(team);
+    } catch (error) {
+      loginError.textContent = error.message === 'Failed to fetch' ? 'Could not reach the Bug Hunt API.' : error.message;
+    } finally {
+      button.disabled = false;
+    }
   });
+
+  languageForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const token = teamToken;
+    const button = languageForm.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      const body = { language: document.getElementById('teamLanguage').value };
+      let team;
+      try {
+        team = await api('/me/language', { method: 'PUT', body, token });
+      } catch (error) {
+        if (error.code !== 'language_already_selected') throw error;
+        team = await api('/me', { token });
+      }
+      if (token === teamToken) enterLobby(team);
+    } catch (error) {
+      if (token !== teamToken) return;
+      if (error.status === 401) signOut(error.message);
+      else entryStatus.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.getElementById('signOut').addEventListener('click', () => signOut());
+  if (teamToken) {
+    const token = teamToken;
+    api('/me', { token }).then(team => {
+      if (teamToken === token) enterLobby(team);
+    }).catch(error => {
+      if (teamToken === token) signOut(error.status === 401 ? error.message : 'Sign in again when the API is available.');
+    });
+  }
 
   // ---------- Timer and oxygen ----------
   let remaining = 60 * 60;

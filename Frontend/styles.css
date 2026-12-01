@@ -208,3 +208,4 @@
     .stars::before, .stars::after, .timer.low, .ring, .corr, .mascot.cheer svg { animation: none; }
     #astro, #ring { transition: none; }
   }
+[hidden] { display: none !important; }
