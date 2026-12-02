@@ -1,0 +1,38 @@
+BUG HUNT ADMIN PANEL UPDATE — BACKEND GUIDE ALIGNED
+
+Files in this package:
+- admin.html: rebuilt organizer control-room page only
+- admin.js: API-driven admin interactions
+- config.js: same-origin API proxy base
+- styles.css: original shared frontend stylesheet (unchanged)
+
+Implemented from the supplied 7-page Backend Connection Guide:
+- GET /admin/rounds/current: current round status and countdown
+- POST /admin/rounds/1/start and /admin/rounds/2/start
+- POST /admin/rounds/:roundNo/pause
+- POST /admin/rounds/:roundNo/resume
+- POST /admin/rounds/:roundNo/extend with {minutes, expectedEndsAt}
+- GET /admin/teams
+- POST /admin/teams/:teamId/replace-code with {expectedVersion, reason}
+- Team search, explicit confirmation before replacement, one-time code display and copy action.
+- 5-second round polling and refresh on tab visibility.
+- Handles 204 responses without JSON parsing; displays API errors and refreshes roster on code-version conflict.
+
+IMPORTANT BACKEND/SECURITY REQUIREMENTS:
+The guide explicitly says the browser admin login and server-side organizer session/proxy still need to be built.
+The current supplied frontend staff form only checks non-empty fields and writes localStorage role=staff; this is NOT authentication.
+For production:
+1. Implement individual organizer accounts and a server-side session. Enforce organizer role on every admin request.
+2. Create same-origin /api/admin/* proxy routes that call the backend API and attach ROUND_ADMIN_KEY server-side.
+3. Keep ROUND_ADMIN_KEY (32+ random chars) exclusively in server environment configuration. Never expose it in config.js or browser JS.
+4. Implement POST /api/admin/logout to destroy the organizer session, or update the logout call to your actual session logout route.
+5. Use HTTPS in production; use credentials/cookies with Secure, HttpOnly, SameSite settings and CSRF protection.
+6. The configured `/api` path is the frontend-facing proxy. It is not a claim that the raw backend API already supports browser cookie sessions.
+
+Not invented because the PDF does not define endpoints:
+- No fabricated team member counts, scores, current level, wrong counts, or fake live submissions.
+- No audit-log viewer endpoint.
+- No full event reset, individual time compensation, or per-team restart controls.
+- The PDF says points/tie-breaks and some round policy details remain pending.
+
+The PDF specifies GET /admin/teams rows as {id,name,language,codeVersion}; it does not define team members, level, wrong submissions or per-team live status.

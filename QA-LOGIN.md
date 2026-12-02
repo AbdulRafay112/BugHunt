@@ -2,15 +2,19 @@
 
 ## Run it after cloning
 
-Start Docker Desktop, open a terminal at the repository root, and run:
+Start Docker Desktop, then run these commands in a terminal. Docker installs the dependencies and starts all services.
 
 ```sh
-docker compose -f compose.qa.yml up --build -d
+git clone --branch backend/qa-team-login https://github.com/AbdulRafay112/BugHunt.git
+cd BugHunt
+docker compose -f compose.qa.yml up --build -d --wait
 ```
 
 Open **http://127.0.0.1:8085/**. For a direct API check, open **http://127.0.0.1:8085/api/health** and expect `{"ok":true}`.
 
-The command starts the frontend, Express API, and an isolated PostgreSQL database. Setup inserts 30 dummy teams and one placeholder code question. It keeps the rehearsal database across restarts. The login rehearsal needs no Judge0 worker or organizer key.
+In an existing clone, switch to backend/qa-team-login, pull the latest changes, then run the Compose command above. The first build downloads dependencies and can take several minutes.
+
+The command starts the React frontend, Express API, and an isolated PostgreSQL database. Setup inserts 30 dummy teams and one placeholder code question. It keeps the rehearsal database across restarts. The login rehearsal needs no Judge0 worker or organizer key.
 
 | Team name | Access code |
 | --- | --- |
@@ -28,14 +32,14 @@ Login form
   |  POST /api/auth/login
   v
 Team lobby: "QA Team 01" + Choose a language
-  |  Select Python and click Confirm language
+  |  Select Python and click Confirm Python
   |  PUT /api/me/language
   v
-Round status: "Python selected. Waiting for the organizers to start Round 1."
+Round status: "Checking round status... -> Waiting for Round 1 to start"
   |  GET /api/rounds/current every 5 seconds
   |  Refresh -> GET /api/me -> same team and saved language
   v
-Sign out -> login form
+Same team and saved language
 ```
 
 | Step | Request and sample response | What appears |
@@ -46,9 +50,9 @@ Sign out -> login form
 | Read the round | `GET /api/rounds/current` with the team token returns `200`. Key fields are `{"roundNo":1,"status":"scheduled","startedAt":null,"endsAt":null}`; the response also includes server time and pause/break fields. | The team sees the Round 1 waiting message. |
 | Refresh | `GET /api/me` returns `200 {"id":1,"name":"QA Team 01","language":"python"}` with the existing token. | The browser restores the lobby and skips the language picker. |
 
-PostgreSQL stores a hash of each team code. The browser sends the team token on authenticated requests and keeps it in the tab session. The demo sign-out clears that browser session.
+PostgreSQL stores a hash of each team code. The browser sends the team token on authenticated requests and keeps it in browser local storage. Use a private window to test a fresh browser session. A team that already chose a language goes directly to the waiting room.
 
-Stop the stack with `docker compose -f compose.qa.yml down`. The local database is kept so the lead can return to an existing team. If a service fails, run `docker compose -f compose.qa.yml logs seed api web`.
+Stop the stack with `docker compose -f compose.qa.yml down`. The local database is kept so the lead can return to an existing team. Judge0 and the organizer panel are outside the login rehearsal. If port 8085 is already in use, set the QA_WEB_PORT environment variable to another port before starting the stack. If a service fails, run `docker compose -f compose.qa.yml logs seed api web`.
 
 ## Planned event flow after the lobby
 
