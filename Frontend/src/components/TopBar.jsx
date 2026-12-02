@@ -4,11 +4,14 @@ import { motion } from 'framer-motion';
 
 const TABS = [
   { id: 's-login', label: 'Login and rules' },
+  { id: 's-waiting', label: 'Waiting room' },
   { id: 's-arena', label: 'Arena' },
   { id: 's-board', label: 'Leaderboard' },
 ];
 
-export default function TopBar({ activeScreen, onSelectTab, teamName, lockedLangName, onSignOut }) {
+export default function TopBar({ activeScreen, onSelectTab, teamName, lockedLangName }) {
+  const visibleTabs = teamName ? TABS.filter((tab) => tab.id !== 's-login') : TABS;
+
   return (
     <header className="topbar">
       <div className="brand">
@@ -23,7 +26,7 @@ export default function TopBar({ activeScreen, onSelectTab, teamName, lockedLang
         ) : null}
       </div>
       <nav className="tabs" role="tablist" aria-label="Screens">
-        {TABS.map((tab) => {
+        {visibleTabs.map((tab) => {
           const selected = activeScreen === tab.id;
           return (
             <button
@@ -47,17 +50,6 @@ export default function TopBar({ activeScreen, onSelectTab, teamName, lockedLang
             </button>
           );
         })}
-        {teamName ? (
-          <button
-            type="button"
-            className="tab"
-            onClick={onSignOut}
-            title="Sign out and switch team"
-            style={{ fontSize: '0.85rem' }}
-          >
-            Sign out
-          </button>
-        ) : null}
       </nav>
     </header>
   );

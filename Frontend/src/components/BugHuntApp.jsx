@@ -11,6 +11,7 @@ import {
 import SpaceBackdrop from './SpaceBackdrop';
 import TopBar from './TopBar';
 import LoginScreen from './LoginScreen';
+import WaitingRoomScreen from './WaitingRoomScreen';
 import ArenaScreen from './ArenaScreen';
 import LeaderboardScreen from './LeaderboardScreen';
 import ConfettiBurst from './ConfettiBurst';
@@ -119,7 +120,7 @@ export default function BugHuntApp({ initialServerNow }) {
       }
       if (err.status === 409 && err.code === 'language_required') {
         setTeam((prev) => (prev ? { ...prev, language: null } : prev));
-        setScreen('s-login');
+        setScreen('s-waiting');
         showPopup('Please choose and lock your language first.');
         return true;
       }
@@ -135,7 +136,7 @@ export default function BugHuntApp({ initialServerNow }) {
       }
       if (err.status === 403 && err.code === 'round_not_running') {
         showPopup('Round is not currently running.');
-        setScreen('s-login');
+        setScreen('s-waiting');
         return true;
       }
       return false;
@@ -159,6 +160,7 @@ export default function BugHuntApp({ initialServerNow }) {
         if (cancelled) return;
         setTeam(me);
         localStorage.setItem(SESSION_KEY, JSON.stringify({ token: saved.token, team: me }));
+        setScreen((cur) => (cur === 's-login' ? 's-waiting' : cur));
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
@@ -246,12 +248,12 @@ export default function BugHuntApp({ initialServerNow }) {
               setQIdx(0);
             }
             await Promise.all([fetchChallenges(tok), fetchSummary(tok)]);
-            setScreen((cur) => (cur === 's-login' ? 's-arena' : cur));
+            setScreen((cur) => (cur === 's-waiting' || cur === 's-login' ? 's-arena' : cur));
           }
         } else if (r?.status === 'scheduled' || r?.status === 'intermission') {
           setChallenges([]);
           setSelectedDetail(null);
-          setScreen((cur) => (cur === 's-arena' ? 's-login' : cur));
+          setScreen((cur) => (cur === 's-arena' ? 's-waiting' : cur));
         }
       } catch (err) {
         const handled = await handleTeamApiError(err, tok);
@@ -487,10 +489,14 @@ export default function BugHuntApp({ initialServerNow }) {
     const nextTeam = res.team;
     setToken(nextToken);
     setTeam(nextTeam);
+    setScreen('s-waiting');
     try {
       localStorage.setItem('bughunt.role', 'team');
       localStorage.setItem(SESSION_KEY, JSON.stringify({ token: nextToken, team: nextTeam }));
     } catch {}
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   async function handleLockLanguage(chosenLang) {
@@ -517,6 +523,17 @@ export default function BugHuntApp({ initialServerNow }) {
   }
 
   function handleSelectTab(nextId) {
+    if (nextId === 's-login' && token && team) {
+      return;
+    }
+
+    if (nextId === 's-waiting') {
+      if (!token || !team) {
+        showPopup('Sign in as a team to open the waiting room.');
+        return;
+      }
+    }
+
     if (nextId === 's-arena') {
       if (!token || !team) {
         showPopup('Sign in as a team first.');
@@ -524,13 +541,13 @@ export default function BugHuntApp({ initialServerNow }) {
       }
       if (!team.language) {
         showPopup('Choose and lock your language in the waiting room first.');
-        setScreen('s-login');
+        setScreen('s-waiting');
         return;
       }
       const st = roundState?.status;
       if (st !== 'running' && st !== 'paused') {
         showPopup('Waiting for organizers to start the round.');
-        setScreen('s-login');
+        setScreen('s-waiting');
         return;
       }
     }
@@ -677,7 +694,6 @@ export default function BugHuntApp({ initialServerNow }) {
           onSelectTab={handleSelectTab}
           teamName={team?.name}
           lockedLangName={lockedLangName}
-          onSignOut={() => signOut('Signed out.')}
         />
 
         <main>
@@ -685,15 +701,20 @@ export default function BugHuntApp({ initialServerNow }) {
             {screen === 's-login' && (
               <LoginScreen
                 key="s-login"
+                onTeamLogin={handleTeamLogin}
+              />
+            )}
+
+            {screen === 's-waiting' && (
+              <WaitingRoomScreen
+                key="s-waiting"
                 team={team}
                 roundState={roundState}
                 roundError={roundError}
                 remainingSeconds={remaining}
-                onTeamLogin={handleTeamLogin}
                 onLockLanguage={handleLockLanguage}
                 onEnterArena={() => setScreen('s-arena')}
                 onOpenLeaderboard={() => handleSelectTab('s-board')}
-                onSignOut={() => signOut()}
               />
             )}
 
