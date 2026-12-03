@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!next.config.mjs
+!jsconfig.json
+!public/
+!public/**
+!src/
+!src/**

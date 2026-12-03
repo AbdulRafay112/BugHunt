@@ -114,7 +114,8 @@ export default function ArenaScreen({
       <div className="arena-head">
         <div>
           <div className="label" id="roundLabel">
-            Round {String(roundNo || 1).padStart(2, '0')} · {curRoom.name}
+            Round {String(roundNo || 1).padStart(2, '0')} ·{' '}
+            {Number(roundNo) === 2 ? 'Core Meltdown' : 'Hull Breach'} · {curRoom.name}
             {isPaused ? ' · PAUSED' : ''}
           </div>
           <div className={`timer ${remainingSeconds <= 300 ? 'low' : ''}`} id="timer">
