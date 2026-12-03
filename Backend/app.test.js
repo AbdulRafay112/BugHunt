@@ -38,7 +38,7 @@ test('teams select a language before entering and can only use their own drafts 
     return result.data.token;
   }
 
-  const token = await login('Nova Squad', 'NOVA-1234');
+  let token = await login('Nova Squad', 'NOVA-1234');
   const other = await login('Orbit Breakers', 'ORBIT-5678');
   assert.equal((await request('/health')).data.ok, true);
   assert.equal((await request('/challenges', { token })).data.error.code, 'language_required');
@@ -50,8 +50,15 @@ test('teams select a language before entering and can only use their own drafts 
   assert.equal((await select('python')).status, 200);
   assert.equal((await select('java')).data.error.code, 'language_already_selected');
   assert.equal((await select('cpp', other)).status, 200);
-  const newSession = await login('Nova Squad', 'NOVA-1234');
-  assert.equal((await request('/me', { token: newSession })).data.language, 'python');
+  const duplicate = await request('/auth/login', {
+    method: 'POST', body: { teamName: 'Nova Squad', accessCode: 'NOVA-1234' },
+  });
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.data.error.code, 'team_session_active');
+  assert.equal((await request('/auth/logout', { method: 'POST', token })).status, 204);
+  assert.equal((await request('/me', { token })).status, 401);
+  token = await login('Nova Squad', 'NOVA-1234');
+  assert.equal((await request('/me', { token })).data.language, 'python');
   assert.equal((await request('/challenges', { token })).data.length, 5);
   const challenge = (await request('/challenges/12', { token })).data;
   assert.equal(challenge.title, 'Thruster Sum');

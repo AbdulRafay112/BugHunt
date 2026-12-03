@@ -10,8 +10,7 @@ import {
 } from '@/lib/gameData';
 import SpaceBackdrop from './SpaceBackdrop';
 import TopBar from './TopBar';
-import LoginScreen from './LoginScreen';
-import WaitingRoomScreen from './WaitingRoomScreen';
+import SignalCheckIn from './SignalCheckIn';
 import ArenaScreen from './ArenaScreen';
 import LeaderboardScreen from './LeaderboardScreen';
 import ConfettiBurst from './ConfettiBurst';
@@ -19,6 +18,10 @@ import ConfettiBurst from './ConfettiBurst';
 const SESSION_KEY = 'bughunt.session.v2';
 const PENDING_SUB_KEY = 'bughunt.pendingSubmission.v2';
 const LOCAL_DRAFTS_KEY = 'bughunt.localDrafts.v2';
+const PALETTE_KEY = 'bughunt.palette';
+const palettes = [
+  ['purple', 'Deep Violet'], ['teal', 'Aurora Teal'], ['gold', 'Solar Amber'], ['ice', 'Ice Blue'],
+];
 
 function makeIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -31,6 +34,10 @@ export default function BugHuntApp({ initialServerNow }) {
   const [screen, setScreen] = useState('s-login');
   const [token, setToken] = useState(null);
   const [team, setTeam] = useState(null);
+  const [restoring, setRestoring] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [palette, setPalette] = useState('purple');
+  const sessionRef = useRef(null);
 
   const [roundState, setRoundState] = useState(null);
   const [roundError, setRoundError] = useState('');
@@ -90,10 +97,16 @@ export default function BugHuntApp({ initialServerNow }) {
 
   const signOut = useCallback(
     (reasonMsg) => {
+      sessionRef.current = null;
       setToken(null);
       setTeam(null);
-      setRoundState(null);
+      setSubmitting(false);
+      setCooldownSeconds(0);
+      setNotice('');
       setRoundError('');
+      setRoomIndex(0);
+      setQIdx(0);
+      setRoundState(null);
       setChallenges([]);
       setSelectedDetail(null);
       setActiveVerdict(null);
@@ -101,6 +114,7 @@ export default function BugHuntApp({ initialServerNow }) {
       setCodeValue('');
       setScreen('s-login');
       prevRoundKeyRef.current = null;
+      prevClearedRoomsRef.current = new Set();
       if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
       try {
@@ -112,11 +126,26 @@ export default function BugHuntApp({ initialServerNow }) {
     [showPopup]
   );
 
+  async function handleLogout() {
+    if (!token || loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await teamApi.logout(token);
+      if (sessionRef.current === token) signOut();
+    } catch {
+      showPopup('Could not confirm sign-out. Please try again before switching devices.');
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
   const handleTeamApiError = useCallback(
     async (err, fallbackToken) => {
       if (!(err instanceof ApiError)) return false;
       if (err.status === 401) {
-        signOut('Session expired or access code was replaced. Please sign in again.');
+        if ((fallbackToken || token) === sessionRef.current) {
+          signOut('Session expired or access code was replaced. Please sign in again.');
+        }
         return true;
       }
       if (err.status === 409 && err.code === 'language_required') {
@@ -154,11 +183,10 @@ export default function BugHuntApp({ initialServerNow }) {
         if (!raw) return;
         const saved = JSON.parse(raw);
         if (!saved?.token) return;
-        setToken(saved.token);
-        if (saved.team) setTeam(saved.team);
-
         const me = await teamApi.me(saved.token);
         if (cancelled) return;
+        sessionRef.current = saved.token;
+        setToken(saved.token);
         setTeam(me);
         localStorage.setItem(SESSION_KEY, JSON.stringify({ token: saved.token, team: me }));
         setScreen((cur) => (cur === 's-login' ? 's-waiting' : cur));
@@ -166,20 +194,36 @@ export default function BugHuntApp({ initialServerNow }) {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
           signOut();
+        } else {
+          showPopup('Could not restore your session. Refresh to reconnect.');
         }
+      } finally {
+        if (!cancelled) setRestoring(false);
       }
     })();
+    function syncStorage(event) {
+      if (event.key === SESSION_KEY && !event.newValue && sessionRef.current) signOut();
+    }
+    window.addEventListener('storage', syncStorage);
     return () => {
       cancelled = true;
+      window.removeEventListener('storage', syncStorage);
     };
-  }, [signOut]);
+  }, [signOut, showPopup]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(PALETTE_KEY);
+      if (palettes.some(([value]) => value === saved)) setPalette(saved);
+    } catch {}
+  }, []);
 
   const fetchSummary = useCallback(
     async (tok) => {
       if (!tok) return;
       try {
         const data = await teamApi.summary(tok);
-        if (data) setSummary(data);
+        if (data && sessionRef.current === tok) setSummary(data);
       } catch (err) {
         await handleTeamApiError(err, tok);
       }
@@ -192,7 +236,7 @@ export default function BugHuntApp({ initialServerNow }) {
       if (!tok) return;
       try {
         const list = await teamApi.challenges(tok);
-        if (Array.isArray(list)) {
+        if (Array.isArray(list) && sessionRef.current === tok) {
           setChallenges(list);
           const nextRooms = buildRoomsFromChallenges(list);
           const newlyCleared = nextRooms.filter(
@@ -232,6 +276,7 @@ export default function BugHuntApp({ initialServerNow }) {
       if (!tok || !hasLang) return;
       try {
         const r = await teamApi.currentRound(tok);
+        if (sessionRef.current !== tok) return;
         setRoundError('');
         setRoundState(r);
         if (r?.serverTime) {
@@ -249,16 +294,17 @@ export default function BugHuntApp({ initialServerNow }) {
               setQIdx(0);
             }
             await Promise.all([fetchChallenges(tok), fetchSummary(tok)]);
+            if (sessionRef.current !== tok) return;
             setScreen((cur) => (cur === 's-waiting' || cur === 's-login' ? 's-arena' : cur));
           }
-        } else if (r?.status === 'scheduled' || r?.status === 'intermission') {
+        } else if (['scheduled', 'intermission', 'ended'].includes(r?.status)) {
           setChallenges([]);
           setSelectedDetail(null);
           setScreen((cur) => (cur === 's-arena' ? 's-waiting' : cur));
         }
       } catch (err) {
         const handled = await handleTeamApiError(err, tok);
-        if (!handled) {
+        if (!handled && sessionRef.current === tok) {
           setRoundError(err?.message || 'Waiting for backend connection…');
         }
       }
@@ -419,6 +465,7 @@ export default function BugHuntApp({ initialServerNow }) {
       const step = async () => {
         try {
           const verdict = await teamApi.submission(tok, submissionId);
+          if (sessionRef.current !== tok) return;
           setActiveVerdict(verdict);
 
           if (verdict.status === 'queued' || verdict.status === 'running') {
@@ -456,7 +503,7 @@ export default function BugHuntApp({ initialServerNow }) {
           }
         } catch (err) {
           const handled = await handleTeamApiError(err, tok);
-          if (!handled) {
+          if (!handled && sessionRef.current === tok) {
             verdictPollTimerRef.current = setTimeout(step, 2000);
           } else {
             setSubmitting(false);
@@ -488,6 +535,7 @@ export default function BugHuntApp({ initialServerNow }) {
     const res = await teamApi.login(teamNameInput, accessCodeInput);
     const nextToken = res.token;
     const nextTeam = res.team;
+    sessionRef.current = nextToken;
     setToken(nextToken);
     setTeam(nextTeam);
     setScreen('s-waiting');
@@ -495,15 +543,14 @@ export default function BugHuntApp({ initialServerNow }) {
       localStorage.setItem('bughunt.role', 'team');
       localStorage.setItem(SESSION_KEY, JSON.stringify({ token: nextToken, team: nextTeam }));
     } catch {}
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    window.scrollTo({ top: 0 });
   }
 
   async function handleLockLanguage(chosenLang) {
     if (!token) return;
     try {
       const updatedTeam = await teamApi.setLanguage(token, chosenLang);
+      if (sessionRef.current !== token) return;
       setTeam(updatedTeam);
       try {
         localStorage.setItem(SESSION_KEY, JSON.stringify({ token, team: updatedTeam }));
@@ -513,6 +560,7 @@ export default function BugHuntApp({ initialServerNow }) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'language_already_selected') {
         const me = await teamApi.me(token);
+        if (sessionRef.current !== token) return;
         setTeam(me);
         try {
           localStorage.setItem(SESSION_KEY, JSON.stringify({ token, team: me }));
@@ -656,6 +704,7 @@ export default function BugHuntApp({ initialServerNow }) {
 
     try {
       const receipt = await teamApi.submit(token, payload);
+      if (sessionRef.current !== token) return;
       try {
         localStorage.setItem(
           PENDING_SUB_KEY,
@@ -685,37 +734,42 @@ export default function BugHuntApp({ initialServerNow }) {
     : null;
 
   return (
-    <>
-      <SpaceBackdrop isGame={screen !== 's-login'} />
+    <div className="signal-app" data-palette={palette}
+      data-drift-rescue={screen === 's-arena' && roundState?.roundNo === 2}>
+      {screen !== 's-login' && screen !== 's-waiting' && <SpaceBackdrop isGame />}
       <ConfettiBurst burstKey={burstKey} />
 
-      <div className="page">
+      <div className="signal-intro" aria-hidden="true"><span>Signal found<i /></span></div>
+      <div className="page signal-page">
         <TopBar
           activeScreen={screen}
           onSelectTab={handleSelectTab}
           teamName={team?.name}
           lockedLangName={lockedLangName}
+          onSignOut={handleLogout}
+          signingOut={loggingOut}
+          showArena={['running', 'paused'].includes(roundState?.status)}
+          palette={palette}
+          palettes={palettes}
+          onPalette={value => {
+            setPalette(value);
+            try { localStorage.setItem(PALETTE_KEY, value); } catch {}
+          }}
         />
 
         <main>
           <AnimatePresence mode="wait">
-            {screen === 's-login' && (
-              <LoginScreen
-                key="s-login"
-                onTeamLogin={handleTeamLogin}
-              />
-            )}
-
-            {screen === 's-waiting' && (
-              <WaitingRoomScreen
-                key="s-waiting"
+            {(screen === 's-login' || screen === 's-waiting') && (
+              <SignalCheckIn
+                key="check-in"
                 team={team}
-                roundState={roundState}
+                restoring={restoring}
+                round={roundState}
                 roundError={roundError}
-                remainingSeconds={remaining}
+                remaining={remaining}
+                onLogin={handleTeamLogin}
                 onLockLanguage={handleLockLanguage}
                 onEnterArena={() => setScreen('s-arena')}
-                onOpenLeaderboard={() => handleSelectTab('s-board')}
               />
             )}
 
@@ -785,6 +839,6 @@ export default function BugHuntApp({ initialServerNow }) {
           </motion.div>
         )}
       </AnimatePresence>
-    </>
+    </div>
   );
 }

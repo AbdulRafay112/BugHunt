@@ -1,9 +1,21 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { LANGUAGE_MAP, fmtTime } from '@/lib/gameData';
 import ShipMap from './ShipMap';
+import CourierPanel from './CourierPanel';
+
+const tokenPattern = /(\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:class|def|return|if|else|for|while|public|private|protected|static|void|int|double|float|boolean|bool|new|final|import|extends|super|this|self|const|true|false|True|False|None|null|break|continue)\b|\b\d+(?:\.\d+)?\b)/g;
+
+function coloredCode(source) {
+  return source.split(tokenPattern).map((part, index) => {
+    if (index % 2 === 0) return part;
+    const kind = part.startsWith('//') || part.startsWith('#') ? 'comment'
+      : /^['"]/.test(part) ? 'string' : /^\d/.test(part) ? 'number' : 'keyword';
+    return <span key={index} className={`courier-code-${kind}`}>{part}</span>;
+  });
+}
 
 function formatVerdictStatus(status) {
   switch (status) {
@@ -59,6 +71,14 @@ export default function ArenaScreen({
   const [bankOpen, setBankOpen] = useState(false);
   const gutterRef = useRef(null);
   const codeRef = useRef(null);
+  const paintRef = useRef(null);
+  const sceneRef = useRef(null);
+  const shownVerdict = useRef(null);
+  const advanceRef = useRef(onSelectRoom);
+  const reduceMotion = useReducedMotion();
+  const isRepair = roundNo === 2;
+  const showCourier = isRepair && rooms.length > 0 && rooms.length <= 3;
+  const painted = useMemo(() => isRepair ? coloredCode(codeValue || '') : null, [isRepair, codeValue]);
 
   const curRoom = rooms[currentRoomIndex] || { name: 'Sector', challenges: [] };
   const roomChallenges = curRoom.challenges || [];
@@ -67,7 +87,7 @@ export default function ArenaScreen({
   const isSolved =
     curSummary?.status === 'solved' ||
     curSummary?.status === 'accepted' ||
-    activeVerdict?.status === 'accepted';
+    (activeVerdict?.status === 'accepted' && activeVerdict.challengeId === curSummary?.id);
   const isPaused = roundStatus === 'paused';
   const isJudging =
     submitting ||
@@ -84,10 +104,37 @@ export default function ArenaScreen({
       acc + r.challenges.filter((c) => c.status === 'solved' || c.status === 'accepted').length,
     0
   );
+  const acceptedRoomIndex = activeVerdict?.status === 'accepted'
+    ? rooms.findIndex(room => room.cleared && room.challenges.some(item => item.id === activeVerdict.challengeId))
+    : -1;
+  const nextRoomIndex = acceptedRoomIndex < 0 ? -1 : rooms.findIndex(room => !room.cleared);
+
+  useEffect(() => {
+    advanceRef.current = onSelectRoom;
+  }, [onSelectRoom]);
+
+  useEffect(() => {
+    if (!showCourier || acceptedRoomIndex < 0 || shownVerdict.current === activeVerdict.id) return;
+    sceneRef.current?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'nearest' });
+    if (nextRoomIndex < 0) {
+      shownVerdict.current = activeVerdict.id;
+      return;
+    }
+    const timer = setTimeout(() => {
+      shownVerdict.current = activeVerdict.id;
+      const nextQuestion = rooms[nextRoomIndex].challenges.findIndex(item => !['solved', 'accepted'].includes(item.status));
+      advanceRef.current(nextRoomIndex, Math.max(0, nextQuestion));
+    }, reduceMotion ? 700 : 2100);
+    return () => clearTimeout(timer);
+  }, [showCourier, acceptedRoomIndex, nextRoomIndex, activeVerdict, reduceMotion, rooms]);
 
   function handleScroll() {
     if (gutterRef.current && codeRef.current) {
       gutterRef.current.scrollTop = codeRef.current.scrollTop;
+    }
+    if (paintRef.current && codeRef.current) {
+      paintRef.current.scrollTop = codeRef.current.scrollTop;
+      paintRef.current.scrollLeft = codeRef.current.scrollLeft;
     }
   }
 
@@ -99,12 +146,13 @@ export default function ArenaScreen({
       : '';
 
   const sampleTests = selectedDetail?.sampleTests || [];
+  const systemProgress = rooms.length ? 100 * rooms.filter(room => room.cleared).length / rooms.length : 0;
+  const meterValue = isRepair ? systemProgress : oxy;
 
   return (
     <motion.section
-      className="screen"
+      className={`screen${isRepair ? ' courier-arena' : ''}`}
       id="s-arena"
-      role="tabpanel"
       aria-labelledby="t-arena"
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
@@ -114,7 +162,7 @@ export default function ArenaScreen({
       <div className="arena-head">
         <div>
           <div className="label" id="roundLabel">
-            Round {String(roundNo || 1).padStart(2, '0')} · {curRoom.name}
+            Round {String(roundNo || 1).padStart(2, '0')} · {isRepair ? 'Drift Rescue' : curRoom.name}
             {isPaused ? ' · PAUSED' : ''}
           </div>
           <div className={`timer ${remainingSeconds <= 300 ? 'low' : ''}`} id="timer">
@@ -123,16 +171,17 @@ export default function ArenaScreen({
           <div className="muted">
             {isPaused ? 'Round paused by organizers' : 'Time left in this round'}
           </div>
+          {isRepair && <p className="muted">Read each repair brief, edit the supplied code, then submit it for judging.</p>}
         </div>
 
         <div className="stats">
           <div className="stat oxygen">
-            <div className="k">Oxygen</div>
+            <div className="k">{isRepair ? 'Systems online' : 'Oxygen'}</div>
             <div className="bar" aria-hidden="true">
-              <div id="oxyBar" style={{ width: `${oxy}%` }} />
+              <div id="oxyBar" style={{ width: `${meterValue}%` }} />
             </div>
             <div className="v" id="oxyVal">
-              {Math.round(oxy)}%
+              {Math.round(meterValue)}%
             </div>
           </div>
           <div className="stat">
@@ -205,7 +254,7 @@ export default function ArenaScreen({
           </div>
 
           <div className="mission">
-            <div className="qnav">
+            {(!isRepair || roomChallenges.length > 1) && <div className="qnav">
               <button
                 id="prevQ"
                 type="button"
@@ -229,7 +278,7 @@ export default function ArenaScreen({
               >
                 Next →
               </button>
-            </div>
+            </div>}
 
             <div
               className="lang-locked-pill"
@@ -240,7 +289,7 @@ export default function ArenaScreen({
             </div>
           </div>
 
-          <div className="qnav" id="chips" style={{ marginBottom: 8 }}>
+          {(!isRepair || roomChallenges.length > 1) && <div className="qnav" id="chips" style={{ marginBottom: 8 }}>
             {roomChallenges.map((item, i) => {
               const itemSolved = item.status === 'solved' || item.status === 'accepted';
               const active = i === qIdx;
@@ -256,7 +305,7 @@ export default function ArenaScreen({
                 </motion.button>
               );
             })}
-          </div>
+          </div>}
 
           {loadingDetail ? (
             <div className="muted" style={{ padding: '18px 0' }}>
@@ -294,21 +343,25 @@ export default function ArenaScreen({
             <p className="muted">Waiting for round challenges…</p>
           )}
 
-          <div className="editor-wrap">
+          <div className={`editor-wrap${isRepair ? ' courier-editor' : ''}`}>
             <div className="gutter" ref={gutterRef} id="gutter" aria-hidden="true">
               {linesText}
             </div>
-            <textarea
+            <div className="courier-edit-layer">
+              {isRepair && <pre ref={paintRef} className="courier-code-paint" aria-hidden="true">{painted}{'\n'}</pre>}
+              <textarea
               ref={codeRef}
               id="code"
               className="code-editor"
               spellCheck={false}
+              autoCapitalize="off"
               aria-label="Code editor"
               value={codeValue}
               disabled={!curSummary || loadingDetail}
               onScroll={handleScroll}
               onChange={(e) => onChangeCode(e.target.value)}
-            />
+              />
+            </div>
           </div>
 
           <div className="actions">
@@ -334,7 +387,7 @@ export default function ArenaScreen({
                 className="primary submit-btn"
                 id="submitBtn"
                 type="button"
-                disabled={!curSummary || loadingDetail || isPaused || isJudging || cooldownSeconds > 0}
+                disabled={!curSummary || loadingDetail || isPaused || isJudging || cooldownSeconds > 0 || (isRepair && isSolved)}
                 onClick={onSubmit}
               >
                 {cooldownSeconds > 0
@@ -468,11 +521,16 @@ export default function ArenaScreen({
           </div>
         </div>
 
-        <ShipMap
+        {showCourier ? (
+          <div className="courier-side" ref={sceneRef}>
+            <CourierPanel rooms={rooms} currentRoomIndex={currentRoomIndex}
+              onSelectRoom={index => onSelectRoom(index, 0)} judging={isJudging} acceptedRoomIndex={acceptedRoomIndex} />
+          </div>
+        ) : <ShipMap
           rooms={rooms}
           currentRoomIndex={currentRoomIndex}
           onSelectRoom={(ri) => onSelectRoom(ri, 0)}
-        />
+        />}
       </div>
     </motion.section>
   );

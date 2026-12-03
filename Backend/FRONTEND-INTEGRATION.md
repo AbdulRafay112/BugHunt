@@ -36,6 +36,8 @@ Send `Content-Type: application/json` with JSON bodies and `Authorization: Beare
 
 If login returns `language: null`, show the language picker. Send `PUT /me/language` with `{"language":"python"}`, `{"language":"cpp"}`, or `{"language":"java"}`. On later sign-ins, use the language already in the team response.
 
+A valid login returns `409` with `error.code: "team_session_active"` if the team already has an active session. Keep the user on the sign-in form and direct them to sign out on the first browser. `POST /auth/logout` revokes the token on the server. Clear the browser’s session after a successful response. Organizer code replacement also revokes any active session. The language, drafts, and submissions are stored against the team and survive sign-out.
+
 ## Request and response reference
 
 Paths below are relative to the API base URL. Team requests need the token.
@@ -44,6 +46,7 @@ Paths below are relative to the API base URL. Team requests need the token.
 |---|---|---|
 | `GET /health` | Public | `{"ok":true}`. A database outage returns HTTP 503. |
 | `POST /auth/login` | Public JSON body with `teamName`, `accessCode`. | `{token, team: {id, name, language}}`. |
+| `POST /auth/logout` | Team bearer token. | `204`, even if that token was already revoked. |
 | `GET /me` | Team token. | `{id, name, language}`. |
 | `PUT /me/language` | `{language}`. | The updated team object. |
 | `GET /rounds/current` | Team token. | `{roundNo, status, startedAt, endsAt, serverTime, pausedAt, intermissionEndsAt}` on the PostgreSQL API. All timestamps are UTC. Before a manual start, `startedAt` and `endsAt` are null. |

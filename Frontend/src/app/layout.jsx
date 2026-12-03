@@ -1,4 +1,5 @@
 import './globals.css';
+import './signal.css';
 import MotionProvider from '@/components/MotionProvider';
 
 export const metadata = {

@@ -19,6 +19,7 @@ export function createApiRouter(game, roundAdminKey) {
   router.get('/public/leaderboard', arena.leaderboard);
   router.get('/public/progress', arena.progress);
   router.post('/auth/login', team.login);
+  router.post('/auth/logout', team.logout);
   if (roundAdminKey && game.changeRound) {
     const rounds = createRoundAdminController(game);
     const recovery = createTeamRecoveryController(game);

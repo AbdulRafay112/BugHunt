@@ -220,7 +220,7 @@ test('Organizer code replacement revokes only the affected team’s sessions and
     request('/auth/login', 'POST', { teamName, accessCode });
   const oldCode = 'local-test-unique-code';
   const first = (await signIn(oldCode)).body;
-  const second = (await signIn(oldCode)).body;
+  assert.equal((await signIn(oldCode)).status, 409);
   const other = (await signIn('another-team-code', 'Other Squad')).body;
   await request('/me/language', 'PUT', { language: 'python' }, first.token);
   assert.equal((await request('/drafts/12/python', 'PUT', { code: 'print(5)' }, first.token)).status, 204);
@@ -244,9 +244,7 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   const { team, accessCode } = replacements.find(item => item.status === 200).body;
   assert.equal(team.codeVersion, 2);
   assert.equal((await signIn(oldCode)).status, 401);
-  for (const token of [first.token, second.token]) {
-    assert.equal((await request('/me', 'GET', null, token)).status, 401);
-  }
+  assert.equal((await request('/me', 'GET', null, first.token)).status, 401);
   assert.equal((await request('/me', 'GET', null, other.token)).status, 200);
   const restored = await signIn(accessCode);
   assert.equal(restored.status, 200);
@@ -257,4 +255,32 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   assert.equal((await game.standings())[0].totalPoints, 10);
   const audits = (await pool.query('SELECT team_id, code_version, reason FROM bughunt_team_code_change')).rows;
   assert.deepEqual(audits, [{ team_id: first.team.id, code_version: 2, reason: change.reason }]);
+});
+
+test('upgrades old sessions and allows one concurrent login per team', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await pool.query("INSERT INTO bughunt_round VALUES (1, now() - interval '1 minute', now() + interval '1 hour')");
+  await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{ title: 'Example' }]);
+  await pool.query(`
+    INSERT INTO bughunt_session (token_hash, team_id, expires_at) VALUES
+    ('older', 1, now() + interval '1 hour'),
+    ('newer', 1, now() + interval '2 hours')`);
+  const game = await createPostgresGame(pool);
+  const { rows } = await pool.query('SELECT token_hash FROM bughunt_session');
+  assert.deepEqual(rows, [{ token_hash: 'newer' }]);
+  await pool.query("UPDATE bughunt_session SET expires_at = now() - interval '1 minute'");
+  const request = requestFrom(await listen(createServer(createApp({ game })), t));
+  const login = (accessCode = 'local-test-unique-code') =>
+    request('/auth/login', 'POST', { teamName: 'Nova Squad', accessCode });
+  const attempts = await Promise.all(Array.from({ length: 6 }, () => login()));
+  assert.deepEqual(attempts.map(result => result.status).sort(), [200, 409, 409, 409, 409, 409]);
+  const { token } = attempts.find(item => item.status === 200).body;
+  assert.equal((await login('invalid-code')).status, 401);
+  assert.equal((await request('/me', 'GET', null, token)).status, 200);
+  assert.equal((await request('/auth/logout', 'POST', null, token)).status, 204);
+  assert.equal((await request('/me', 'GET', null, token)).status, 401);
+  const second = await login();
+  assert.equal(second.status, 200);
+  assert.equal((await request('/auth/logout', 'POST', null, token)).status, 204);
+  assert.equal((await request('/me', 'GET', null, second.body.token)).status, 200);
 });

@@ -50,7 +50,7 @@ Same team and saved language
 | Read the round | `GET /api/rounds/current` with the team token returns `200`. Key fields are `{"roundNo":1,"status":"scheduled","startedAt":null,"endsAt":null}`; the response also includes server time and pause/break fields. | The team sees the Round 1 waiting message. |
 | Refresh | `GET /api/me` returns `200 {"id":1,"name":"QA Team 01","language":"python"}` with the existing token. | The browser restores the lobby and skips the language picker. |
 
-PostgreSQL stores a hash of each team code. The browser sends the team token on authenticated requests and keeps it in browser local storage. Use a private window to test a fresh browser session. A team that already chose a language goes directly to the waiting room.
+PostgreSQL stores a hash of each team code. A team can have one active session. To test, sign in normally, then try the same credentials in a private window. The second sign-in should be rejected. Use **Sign out** in the first browser, then retry in the private window. The team keeps its language and progress. Closing a tab leaves the session active. Sessions expire after 12 hours, and an organizer can replace the team code to revoke a lost session.
 
 Stop the stack with `docker compose -f compose.qa.yml down`. The local database is kept so the lead can return to an existing team. Judge0 and the organizer panel are outside the login rehearsal. If port 8085 is already in use, set the QA_WEB_PORT environment variable to another port before starting the stack. If a service fails, run `docker compose -f compose.qa.yml logs seed api web`.
 

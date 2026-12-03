@@ -64,6 +64,7 @@ export const teamApi = {
   health: () => apiRequest('/health'),
   login: (teamName, accessCode) =>
     apiRequest('/auth/login', { method: 'POST', body: { teamName, accessCode } }),
+  logout: (token) => apiRequest('/auth/logout', { method: 'POST', token }),
   me: (token) => apiRequest('/me', { token }),
   setLanguage: (token, language) =>
     apiRequest('/me/language', { method: 'PUT', body: { language }, token }),

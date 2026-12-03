@@ -22,6 +22,7 @@ export function createMockGame({ now, judgeDelayMs }) {
     solves: new Map(),
   }));
   const tokens = new Map();
+  const teamTokens = new Map();
   let nextId = 101;
 
   function login(teamName, accessCode) {
@@ -30,9 +31,18 @@ export function createMockGame({ now, judgeDelayMs }) {
     const team = teams.find(candidate =>
       candidate.name.toLowerCase() === name && candidate.accessCode === accessCode);
     if (!team) return;
+    if (teamTokens.has(team.id)) return { activeSession: true };
     const token = randomUUID();
     tokens.set(token, team);
+    teamTokens.set(team.id, token);
     return { token, team };
+  }
+
+  function logout(token) {
+    const team = tokens.get(token);
+    if (!team) return;
+    tokens.delete(token);
+    teamTokens.delete(team.id);
   }
 
   function selectLanguage(team, language) {
@@ -120,7 +130,7 @@ export function createMockGame({ now, judgeDelayMs }) {
   }
 
   return {
-    login,
+    login, logout,
     teamForToken: token => tokens.get(token),
     selectLanguage,
     challenges,

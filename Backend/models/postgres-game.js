@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { languages } from '../fixtures.js';
 import { transaction } from '../postgres.js';
 import { hashCode, tokenHash, verifyCode } from './credentials.js';
@@ -13,6 +14,12 @@ export async function createPostgresGame(pool) {
   await transaction(pool, async client => {
     await prepareRounds(client);
     await prepareTeamRecovery(client);
+    await client.query('SELECT pg_advisory_xact_lock(19701253)');
+    const { rows: [migration] } = await client.query(
+      "SELECT to_regclass('bughunt_one_session_per_team') IS NOT NULL AS applied");
+    if (!migration.applied) {
+      await client.query(await readFile(new URL('../db/single-team-session.sql', import.meta.url), 'utf8'));
+    }
   });
   const catalogue = await pool.query(
     'SELECT id, position, content, round_id FROM bughunt_challenge ORDER BY round_id, position');
@@ -31,12 +38,25 @@ export async function createPostgresGame(pool) {
       'SELECT id, name, language, code_hash FROM bughunt_team WHERE lower(name) = lower($1)', [teamName.trim()]);
     if (!await verifyCode(accessCode, team?.code_hash ?? dummyHash) || !team) return;
     const token = randomBytes(32).toString('base64url');
-    const { rowCount } = await pool.query(`
-      INSERT INTO bughunt_session (token_hash, team_id, expires_at)
-      SELECT $1, id, now() + interval '12 hours' FROM bughunt_team
-      WHERE id = $2 AND code_hash = $3 FOR SHARE`, [tokenHash(token), team.id, team.code_hash]);
-    if (!rowCount) return;
-    return { token, team };
+    return transaction(pool, async client => {
+      const { rows: [currentTeam] } = await client.query(`
+        SELECT id, name, language FROM bughunt_team
+        WHERE id = $1 AND code_hash = $2 FOR UPDATE`, [team.id, team.code_hash]);
+      if (!currentTeam) return;
+      const { rowCount } = await client.query(`
+        INSERT INTO bughunt_session (token_hash, team_id, expires_at)
+        VALUES ($1, $2, now() + interval '12 hours')
+        ON CONFLICT (team_id) DO UPDATE
+        SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
+        WHERE bughunt_session.expires_at <= now()`, [tokenHash(token), team.id]);
+      return rowCount ? { token, team: currentTeam } : { activeSession: true };
+    });
+  }
+
+  async function logout(token) {
+    if (token?.length === 43) {
+      await pool.query('DELETE FROM bughunt_session WHERE token_hash = $1', [tokenHash(token)]);
+    }
   }
 
   async function teamForToken(token) {
@@ -126,7 +146,7 @@ export async function createPostgresGame(pool) {
   }
 
   return {
-    login, teamForToken, selectLanguage, challenges, solvedChallenges, ...rounds, standings,
+    login, logout, teamForToken, selectLanguage, challenges, solvedChallenges, ...rounds, standings,
     ...createTeamRecovery(pool),
     ready: async () => { await pool.query('SELECT 1'); },
     findChallenge: id => challenges.find(challenge => String(challenge.id) === id),
