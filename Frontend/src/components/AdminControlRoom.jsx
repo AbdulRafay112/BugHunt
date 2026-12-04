@@ -1,127 +1,229 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { getApiBase } from '@/lib/config';
-import { fmtTime } from '@/lib/gameData';
+import { ApiError, adminApi } from '@/lib/api';
+import { LANGUAGE_MAP, fmtRepairTime, fmtTime } from '@/lib/gameData';
 import SpaceBackdrop from './SpaceBackdrop';
+import '@/app/admin.css';
 
 function dateMs(value) {
-  return value ? new Date(value).getTime() : null;
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
-function apiError(data, status) {
-  return data?.error?.message || data?.message || `Request failed (${status})`;
+function fmtTimestamp(value) {
+  const ms = dateMs(value);
+  if (ms === null) return '—';
+  return new Date(ms).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
+
+function fmtRelativeAge(value, nowMs) {
+  const ms = dateMs(value);
+  if (ms === null) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  return `${diffHr}h ${diffMin % 60}m ago`;
+}
+
+function statusMeta(status) {
+  switch (status) {
+    case 'running':
+      return { label: 'LIVE · RUNNING', tone: 'ok' };
+    case 'paused':
+      return { label: 'PAUSED', tone: 'warn' };
+    case 'intermission':
+      return { label: 'INTERMISSION', tone: 'cyan' };
+    case 'ended':
+      return { label: 'ENDED', tone: 'bad' };
+    case 'scheduled':
+    default:
+      return { label: 'STANDBY', tone: '' };
+  }
+}
+
+function actionLabel(action) {
+  switch (action) {
+    case 'start':
+      return { text: 'Round Start', tone: 'ok' };
+    case 'pause':
+      return { text: 'Round Pause', tone: 'warn' };
+    case 'resume':
+      return { text: 'Round Resume', tone: 'cyan' };
+    case 'extend':
+      return { text: 'Round Extend', tone: 'cyan' };
+    case 'replace_code':
+      return { text: 'Code Replaced', tone: 'bad' };
+    case 'session_release':
+      return { text: 'Session Released', tone: 'warn' };
+    case 'announcement':
+      return { text: 'Announcement', tone: 'ok' };
+    default:
+      return { text: action || 'Event', tone: '' };
+  }
+}
+
+const ROUND_TITLES = {
+  1: { name: 'Round 01 · Hull Breach', subtitle: '60-min triage & bug elimination' },
+  2: { name: 'Round 02 · Drift Rescue', subtitle: '60-min ship repair after 15-min break' },
+};
 
 export default function AdminControlRoom() {
-  const router = useRouter();
-  const [checkedRole, setCheckedRole] = useState(false);
-  const [allowed, setAllowed] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [organizer, setOrganizer] = useState(null);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState('');
 
+  const [overview, setOverview] = useState(null);
+  const [overviewDisconnected, setOverviewDisconnected] = useState(false);
   const [roundState, setRoundState] = useState(null);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+
   const [teams, setTeams] = useState([]);
-  const [teamsError, setTeamsError] = useState('');
   const [teamsLoading, setTeamsLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [extendMinutes, setExtendMinutes] = useState('5');
+  const [teamsError, setTeamsError] = useState('');
+  const [teamSearch, setTeamSearch] = useState('');
+  const [sessionFilter, setSessionFilter] = useState('all');
 
-  const [connectionStatus, setConnectionStatus] = useState('Connecting…');
-  const [lastUpdated, setLastUpdated] = useState('Waiting for backend');
-  const [globalMsg, setGlobalMsg] = useState({
-    text: 'Connecting to the organizer API…',
-    type: '',
-  });
+  const [judgeErrors, setJudgeErrors] = useState([]);
+  const [judgeErrorsErr, setJudgeErrorsErr] = useState('');
+  const [activity, setActivity] = useState([]);
+  const [activityErr, setActivityErr] = useState('');
 
+  const [extendByRound, setExtendByRound] = useState({ 1: '5', 2: '5' });
+  const [announcementDraft, setAnnouncementDraft] = useState('');
+  const [sendingAnnouncement, setSendingAnnouncement] = useState(false);
+
+  const [globalMsg, setGlobalMsg] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
+  const [releaseModal, setReleaseModal] = useState(null);
+  const [releaseReason, setReleaseReason] = useState('');
   const [replaceModal, setReplaceModal] = useState(null);
   const [replaceReason, setReplaceReason] = useState('');
   const [replaceStepConfirm, setReplaceStepConfirm] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [oneTimeCode, setOneTimeCode] = useState(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
-  const request = useCallback(async (path, options = {}) => {
-    const headers = { Accept: 'application/json', ...(options.headers || {}) };
-    if (options.body) headers['Content-Type'] = 'application/json';
-    const response = await fetch(`${getApiBase()}${path}`, {
-      ...options,
-      headers,
-      credentials: 'include',
-    });
-    if (response.status === 204) return null;
-    const raw = await response.text();
-    let data = null;
-    try {
-      data = raw ? JSON.parse(raw) : null;
-    } catch {
-      data = raw;
-    }
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 403) {
-        setGlobalMsg({
-          text: 'Organizer session is not authorized. Please sign in again.',
-          type: 'error',
-        });
+  const handleUnauthorized = useCallback(() => {
+    setOrganizer(null);
+    setGlobalMsg(null);
+    setConfirmModal(null);
+    setReleaseModal(null);
+    setReplaceModal(null);
+  }, []);
+
+  const loadAll = useCallback(
+    async ({ showSpinner = false } = {}) => {
+      if (showSpinner) setTeamsLoading(true);
+      const [ovRes, roundRes, teamsRes, errRes, actRes] = await Promise.allSettled([
+        adminApi.overview(),
+        adminApi.currentRound(),
+        adminApi.teams(),
+        adminApi.judgeErrors(),
+        adminApi.activity(),
+      ]);
+
+      const rejected401 = [ovRes, roundRes, teamsRes, errRes, actRes].find(
+        (r) => r.status === 'rejected' && r.reason instanceof ApiError && r.reason.status === 401
+      );
+      if (rejected401) {
+        handleUnauthorized();
+        return;
       }
-      throw new Error(apiError(data, response.status));
-    }
-    return data;
-  }, []);
 
-  const loadRound = useCallback(async () => {
-    try {
-      const data = await request('/admin/rounds/current');
-      setRoundState(data);
-      setConnectionStatus('API connected');
-      setLastUpdated(`Updated ${new Date().toLocaleTimeString()}`);
-      setGlobalMsg({
-        text: 'Organizer API connected. Round state is up to date.',
-        type: 'success',
-      });
-    } catch (e) {
-      setConnectionStatus('API unavailable');
-      setGlobalMsg({
-        text: `Could not load round state: ${e.message}. Check the organizer session and server-side API proxy.`,
-        type: 'error',
-      });
-    }
-  }, [request]);
+      if (ovRes.status === 'fulfilled' && ovRes.value) {
+        setOverview(ovRes.value);
+        setOverviewDisconnected(false);
+        if (ovRes.value.round) {
+          setRoundState(ovRes.value.round);
+          const srvMs = dateMs(ovRes.value.round.serverTime);
+          if (srvMs !== null) setServerOffsetMs(srvMs - Date.now());
+        }
+      } else {
+        setOverviewDisconnected(true);
+      }
 
-  const loadTeams = useCallback(async () => {
-    setTeamsLoading(true);
-    setTeamsError('');
-    try {
-      const data = await request('/admin/teams');
-      setTeams(Array.isArray(data) ? data : data?.teams || []);
-    } catch (e) {
-      setTeamsError(e.message);
-    } finally {
+      if (roundRes.status === 'fulfilled' && roundRes.value) {
+        setRoundState(roundRes.value);
+        const srvMs = dateMs(roundRes.value.serverTime);
+        if (srvMs !== null) setServerOffsetMs(srvMs - Date.now());
+      }
+
+      if (teamsRes.status === 'fulfilled') {
+        const list = Array.isArray(teamsRes.value) ? teamsRes.value : teamsRes.value?.teams || [];
+        setTeams(list);
+        setTeamsError('');
+      } else {
+        setTeamsError(teamsRes.reason?.message || 'Could not load teams.');
+      }
       setTeamsLoading(false);
-    }
-  }, [request]);
 
+      if (errRes.status === 'fulfilled') {
+        setJudgeErrors(Array.isArray(errRes.value) ? errRes.value : []);
+        setJudgeErrorsErr('');
+      } else {
+        setJudgeErrorsErr(errRes.reason?.message || 'Could not load judge errors.');
+      }
+
+      if (actRes.status === 'fulfilled') {
+        setActivity(Array.isArray(actRes.value) ? actRes.value : []);
+        setActivityErr('');
+      } else {
+        setActivityErr(actRes.reason?.message || 'Could not load recent activity.');
+      }
+
+      setLastSyncedAt(new Date());
+    },
+    [handleUnauthorized]
+  );
+
+  // Verify organizer session on mount via GET /api/admin/me
   useEffect(() => {
-    let isStaff = false;
-    try {
-      isStaff = localStorage.getItem('bughunt.role') === 'staff';
-    } catch {}
-    setAllowed(isStaff);
-    setCheckedRole(true);
+    let cancelled = false;
+    (async () => {
+      try {
+        const session = await adminApi.me();
+        if (!cancelled && session?.username) {
+          setOrganizer(session.username);
+        }
+      } catch (err) {
+        if (!cancelled && !(err instanceof ApiError && err.status === 401)) {
+          setLoginError(err?.message || 'Unable to verify organizer session.');
+        }
+      } finally {
+        if (!cancelled) setAuthChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  // Poll dashboard telemetry every 5s when authenticated and tab is visible
   useEffect(() => {
-    if (!allowed) return;
-    loadRound();
-    loadTeams();
+    if (!organizer) return;
+    loadAll({ showSpinner: true });
 
     const intervalId = setInterval(() => {
-      if (!document.hidden) loadRound();
+      if (!document.hidden) loadAll();
     }, 5000);
 
     const onVisibility = () => {
-      if (!document.hidden) loadRound();
+      if (!document.hidden) loadAll();
     };
     document.addEventListener('visibilitychange', onVisibility);
 
@@ -129,48 +231,194 @@ export default function AdminControlRoom() {
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [allowed, loadRound, loadTeams]);
+  }, [organizer, loadAll]);
 
-  async function executeConfirmedAction() {
+  // 1-second local clock tick synced to serverTime
+  useEffect(() => {
+    const id = setInterval(() => {
+      setNowTickMs(Date.now());
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  async function handleLoginSubmit(e) {
+    e.preventDefault();
+    if (loginBusy) return;
+    setLoginError('');
+    const cleanUser = loginUsername.trim().toLowerCase();
+    if (!cleanUser || !loginPassword) {
+      setLoginError('Enter your organizer username and password.');
+      return;
+    }
+    setLoginBusy(true);
+    try {
+      const res = await adminApi.login(cleanUser, loginPassword);
+      setOrganizer(res.username);
+      setLoginPassword('');
+      setGlobalMsg({
+        text: `Signed in as ${res.username}. Telemetry synchronized.`,
+        type: 'success',
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        setLoginError(err.message || 'Too many sign-in attempts. Try again in a minute.');
+      } else if (err instanceof ApiError && err.status === 401) {
+        setLoginError(err.message || 'Check your organizer username and password.');
+      } else {
+        setLoginError(err?.message || 'Sign-in failed.');
+      }
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await adminApi.logout();
+    } catch {}
+    handleUnauthorized();
+  }
+
+  async function executeRoundConfirmation() {
     if (!confirmModal) return;
-    const { path, label, body } = confirmModal;
     setBusyAction(true);
     try {
-      await request(path, {
-        method: 'POST',
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      setGlobalMsg({ text: `${label} — completed.`, type: 'success' });
-      setConfirmModal(null);
-      await loadRound();
-    } catch (e) {
-      setGlobalMsg({ text: `${label} failed: ${e.message}`, type: 'error' });
+      if (confirmModal.kind === 'announcement') {
+        const sent = await adminApi.sendAnnouncement(confirmModal.message);
+        setAnnouncementDraft('');
+        setGlobalMsg({
+          text: `Announcement #${sent.id} broadcast to all teams.`,
+          type: 'success',
+        });
+        setConfirmModal(null);
+        await loadAll();
+      } else {
+        const updated = await adminApi.roundAction(
+          confirmModal.roundNo,
+          confirmModal.action,
+          confirmModal.body
+        );
+        if (updated) {
+          setRoundState(updated);
+          const srvMs = dateMs(updated.serverTime);
+          if (srvMs !== null) setServerOffsetMs(srvMs - Date.now());
+        }
+        setGlobalMsg({
+          text: `${confirmModal.title} — executed.`,
+          type: 'success',
+        });
+        setConfirmModal(null);
+        await loadAll();
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        await loadAll();
+        setGlobalMsg({
+          text: `Conflict (409): ${err.message} — Dashboard refreshed; verify state before retrying.`,
+          type: 'error',
+        });
+      } else {
+        setGlobalMsg({
+          text: `${confirmModal.title} failed: ${err?.message || 'Unknown error'}`,
+          type: 'error',
+        });
+      }
       setConfirmModal(null);
     } finally {
       setBusyAction(false);
     }
   }
 
-  function handleExtendClick() {
-    const minutes = Number(extendMinutes);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180 || !roundState?.endsAt) {
+  function requestRoundAction(roundNo, action) {
+    const labelMap = {
+      start: `Start Round ${roundNo} (60 minutes)?`,
+      pause: `Pause Round ${roundNo} and freeze submission intake?`,
+      resume: `Resume Round ${roundNo} and adjust deadline by paused duration?`,
+    };
+    const detailMap = {
+      start:
+        roundNo === 2
+          ? 'Confirm the 15-minute intermission is complete and Round 2 questions are loaded.'
+          : 'All connected teams in the Waiting Room will immediately enter the Arena.',
+      pause: 'Teams can edit drafts, but submissions are blocked until you resume.',
+      resume: 'Countdown resumes from the paused remaining time.',
+    };
+    setConfirmModal({
+      kind: 'round',
+      roundNo,
+      action,
+      title: labelMap[action],
+      detail: detailMap[action],
+    });
+  }
+
+  function requestRoundExtend(roundNo) {
+    const minutes = Number(extendByRound[roundNo]);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60 || !roundState?.endsAt) {
       setGlobalMsg({
-        text: 'Enter a valid extension between 1 and 180 minutes.',
+        text: 'Extension must be a whole number between 1 and 60 minutes while the round has a deadline.',
         type: 'error',
       });
       return;
     }
     setConfirmModal({
-      path: `/admin/rounds/${roundState.roundNo}/extend`,
-      label: `Add ${minutes} minutes to Round ${roundState.roundNo}?`,
+      kind: 'round',
+      roundNo,
+      action: 'extend',
       body: { minutes, expectedEndsAt: roundState.endsAt },
+      title: `Extend Round ${roundNo} by +${minutes} minutes?`,
+      detail: `Includes expected deadline ${fmtTimestamp(roundState.endsAt)} to prevent duplicate extensions.`,
     });
   }
 
-  async function handleReplaceCodeSubmit() {
-    if (!replaceModal) return;
+  async function handleReleaseSessionSubmit(e) {
+    e.preventDefault();
+    if (!releaseModal || busyAction) return;
+    const cleanReason = releaseReason.trim();
+    if (!cleanReason || cleanReason.length > 300) return;
+
+    setBusyAction(true);
+    try {
+      await adminApi.releaseSession(releaseModal.id, releaseModal.sessionId, cleanReason);
+      setGlobalMsg({
+        text: `Active session released for ${releaseModal.name}. Code, language, and progress preserved.`,
+        type: 'success',
+      });
+      setReleaseModal(null);
+      setReleaseReason('');
+      await loadAll();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        await loadAll();
+        setGlobalMsg({
+          text: `Session conflict (409): ${err.message}`,
+          type: 'error',
+        });
+      } else {
+        setGlobalMsg({
+          text: `Could not release session: ${err?.message || 'Request failed'}`,
+          type: 'error',
+        });
+      }
+      setReleaseModal(null);
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleReplaceCodeSubmit(e) {
+    e.preventDefault();
+    if (!replaceModal || busyAction) return;
     const cleanReason = replaceReason.trim();
-    if (!cleanReason) return;
+    if (!cleanReason || cleanReason.length > 300) return;
     if (!replaceStepConfirm) {
       setReplaceStepConfirm(true);
       return;
@@ -178,36 +426,43 @@ export default function AdminControlRoom() {
 
     setBusyAction(true);
     try {
-      const result = await request(`/admin/teams/${Number(replaceModal.id)}/replace-code`, {
-        method: 'POST',
-        body: JSON.stringify({
-          expectedVersion: Number(replaceModal.codeVersion || 1),
-          reason: cleanReason,
-        }),
-      });
-      const code = result?.accessCode;
-      if (!code) {
-        throw new Error('The API did not return the one-time replacement access code.');
+      const result = await adminApi.replaceCode(
+        Number(replaceModal.id),
+        Number(replaceModal.codeVersion || 1),
+        cleanReason
+      );
+      if (!result?.accessCode) {
+        throw new Error('The API did not return the replacement access code.');
       }
       setOneTimeCode({
         teamName: result.team?.name || replaceModal.name,
-        code,
+        code: result.accessCode,
       });
+      setCopiedCode(false);
       setReplaceModal(null);
       setReplaceReason('');
       setReplaceStepConfirm(false);
-      await loadTeams();
+      await loadAll();
       setGlobalMsg({
-        text: 'Access code replaced. The new code is shown once below; copy and share it privately.',
+        text: `Access code replaced for ${result.team?.name || replaceModal.name}. Copy and share it privately.`,
         type: 'success',
       });
-    } catch (e) {
-      setGlobalMsg({
-        text: `Could not replace code: ${e.message}. If the response was lost or a 409 code_conflict occurred, refresh the roster and verify the code version before retrying.`,
-        type: 'error',
-      });
-      if (/409|conflict/i.test(e.message)) {
-        await loadTeams();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        await loadAll();
+        setGlobalMsg({
+          text: `Code conflict (409): ${err.message}`,
+          type: 'error',
+        });
+      } else {
+        setGlobalMsg({
+          text: `Could not replace code: ${err?.message || 'Request failed'}`,
+          type: 'error',
+        });
       }
       setReplaceModal(null);
       setReplaceStepConfirm(false);
@@ -216,357 +471,917 @@ export default function AdminControlRoom() {
     }
   }
 
-  async function handleLogout() {
-    try {
-      await request('/admin/logout', { method: 'POST' });
-    } catch {}
-    try {
-      localStorage.removeItem('bughunt.role');
-    } catch {}
-    router.push('/');
+  function handleAnnouncementSubmit(e) {
+    e.preventDefault();
+    const trimmed = announcementDraft.trim();
+    if (!trimmed || announcementDraft.length > 500 || sendingAnnouncement) return;
+    setConfirmModal({
+      kind: 'announcement',
+      message: trimmed,
+      title: 'Broadcast announcement to all teams?',
+      detail: `Preview: "${trimmed}"`,
+    });
   }
 
-  let countdownText = '—';
+  // Server-synced countdown calculation
+  const serverNowMs = nowTickMs + serverOffsetMs;
+  let remainingSeconds = null;
+  let totalWindowSeconds = 60 * 60;
   if (roundState) {
-    let remaining = null;
-    if (roundState.status === 'running' && roundState.endsAt && roundState.serverTime) {
-      remaining = Math.max(0, (dateMs(roundState.endsAt) - dateMs(roundState.serverTime)) / 1000);
+    if (roundState.status === 'running' && roundState.endsAt) {
+      const startMs = dateMs(roundState.startedAt);
+      const endMs = dateMs(roundState.endsAt);
+      if (endMs !== null) {
+        remainingSeconds = Math.max(0, Math.floor((endMs - serverNowMs) / 1000));
+        if (startMs !== null && endMs > startMs) {
+          totalWindowSeconds = Math.max(60, Math.floor((endMs - startMs) / 1000));
+        }
+      }
     } else if (roundState.status === 'paused' && roundState.endsAt && roundState.pausedAt) {
-      remaining = Math.max(0, (dateMs(roundState.endsAt) - dateMs(roundState.pausedAt)) / 1000);
-    } else if (
-      roundState.status === 'intermission' &&
-      roundState.intermissionEndsAt &&
-      roundState.serverTime
-    ) {
-      remaining = Math.max(
-        0,
-        (dateMs(roundState.intermissionEndsAt) - dateMs(roundState.serverTime)) / 1000
-      );
+      const startMs = dateMs(roundState.startedAt);
+      const endMs = dateMs(roundState.endsAt);
+      const pauseMs = dateMs(roundState.pausedAt);
+      if (endMs !== null && pauseMs !== null) {
+        remainingSeconds = Math.max(0, Math.floor((endMs - pauseMs) / 1000));
+        if (startMs !== null && endMs > startMs) {
+          totalWindowSeconds = Math.max(60, Math.floor((endMs - startMs) / 1000));
+        }
+      }
+    } else if (roundState.status === 'intermission' && roundState.intermissionEndsAt) {
+      const breakEndMs = dateMs(roundState.intermissionEndsAt);
+      if (breakEndMs !== null) {
+        remainingSeconds = Math.max(0, Math.floor((breakEndMs - serverNowMs) / 1000));
+        totalWindowSeconds = 15 * 60;
+      }
+    } else if (roundState.status === 'ended') {
+      remainingSeconds = 0;
     }
-    if (remaining !== null) countdownText = fmtTime(remaining);
   }
 
-  const term = search.trim().toLowerCase();
-  const filteredTeams = teams.filter((t) =>
-    String(t.name || '')
-      .toLowerCase()
-      .includes(term)
-  );
+  const countdownDisplay =
+    remainingSeconds === null
+      ? '--:--'
+      : remainingSeconds >= 3600
+      ? fmtRepairTime(remainingSeconds)
+      : fmtTime(remainingSeconds);
+
+  const timeProgressPct =
+    remainingSeconds === null
+      ? 0
+      : Math.min(100, Math.max(0, (remainingSeconds / totalWindowSeconds) * 100));
+
+  const currentRoundMeta = statusMeta(roundState?.status);
+  const teamNameById = useMemo(() => {
+    const map = new Map();
+    for (const t of teams) map.set(t.id, t.name);
+    return map;
+  }, [teams]);
+
+  const filteredTeams = useMemo(() => {
+    const q = teamSearch.trim().toLowerCase();
+    return teams.filter((t) => {
+      if (sessionFilter === 'active' && !t.sessionId) return false;
+      if (sessionFilter === 'offline' && t.sessionId) return false;
+      if (!q) return true;
+      return (
+        String(t.name || '').toLowerCase().includes(q) ||
+        String(t.language || '').toLowerCase().includes(q) ||
+        String(t.id).includes(q)
+      );
+    });
+  }, [teams, teamSearch, sessionFilter]);
+
+  const totalTeamsCount = overview?.teams ?? teams.length;
+  const activeTeamsCount =
+    overview?.activeTeams ?? teams.filter((t) => Boolean(t.sessionId)).length;
+  const activeRatioPct =
+    totalTeamsCount > 0 ? Math.min(100, Math.round((activeTeamsCount / totalTeamsCount) * 100)) : 0;
+
+  const health = overview?.health || {};
+  const workerTone = health.worker === 'online' ? 'ok' : 'bad';
+  const judgeTone =
+    health.judge0 === 'reachable'
+      ? 'cyan'
+      : health.judge0 === 'unreachable'
+      ? 'bad'
+      : 'warn';
+
+  const charCount = announcementDraft.length;
+  const charTone = charCount > 500 ? 'over' : charCount >= 420 ? 'near' : '';
 
   return (
-    <>
+    <div className="esports-admin">
       <SpaceBackdrop isGame />
-      <div className="page">
-        <header className="topbar">
-          <div className="brand">
-            <span>
-              PRO<span>GENESIS</span>&apos;27 · Admin Control Room
-            </span>
-          </div>
-          <nav className="tabs">
-            <button className="secondary-btn" id="logoutBtn" type="button" onClick={handleLogout}>
-              Log out
-            </button>
-          </nav>
-        </header>
+      <div className="esports-grid-bg" aria-hidden="true" />
 
-        <main className="admin-page">
-          {!checkedRole ? null : !allowed ? (
-            <motion.section
-              className="card admin-guard"
-              id="guard"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-            >
-              <h2>Organizer sign-in required</h2>
-              <p className="muted">
-                Please sign in through the event&apos;s staff portal. This page does not grant organizer permissions by
-                itself.
-              </p>
-              <Link href="/" style={{ color: '#b388ff', fontWeight: 700 }}>
-                Return to sign in
-              </Link>
-            </motion.section>
-          ) : (
-            <motion.section
-              id="panel"
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3 }}
-            >
-              <div className="admin-hero">
-                <div>
-                  <div className="label">Organizer workspace</div>
-                  <h1>Bug Hunt · Control room</h1>
-                  <p className="admin-sub">
-                    Monitor the active round, manage event timing, review registered teams, and securely replace a
-                    team&apos;s access code when required.
-                  </p>
-                </div>
-                <div>
-                  <span className="admin-status" id="connectionStatus">
-                    {connectionStatus}
-                  </span>
-                  <p className="admin-note" id="lastUpdated">
-                    {lastUpdated}
-                  </p>
-                </div>
+      <header className="hud-topbar">
+        <div className="hud-brand">
+          <div className="hud-brand-emblem" aria-hidden="true">
+            BH
+          </div>
+          <div className="hud-brand-text">
+            <div className="hud-brand-title">
+              PROGENESIS&apos;27 <span>// COMMAND DECK</span>
+            </div>
+            <div className="hud-brand-sub">Bug Hunt Organizer Telemetry &amp; Controls</div>
+          </div>
+        </div>
+
+        <div className="hud-topbar-right">
+          {organizer && (
+            <>
+              <div className="hud-health-strip" aria-label="Infrastructure status">
+                <span className={`hud-pill ${overviewDisconnected ? 'bad' : 'ok'}`}>
+                  <span className={`hud-dot ${overviewDisconnected ? '' : 'pulse'}`} />
+                  {overviewDisconnected ? 'DISCONNECTED' : 'TELEMETRY LIVE'}
+                </span>
+                <span className={`hud-pill ${workerTone}`}>
+                  <span className="hud-dot" />
+                  Worker: {health.worker || 'unknown'}
+                </span>
+                <span className={`hud-pill ${judgeTone}`}>
+                  <span className="hud-dot" />
+                  Judge0: {health.judge0 || 'unknown'}
+                </span>
               </div>
 
-              <div
-                id="globalMessage"
-                className={`admin-alert ${globalMsg.type}`}
+              <span className="hud-pill cyan">Lead: {organizer}</span>
+
+              <button
+                type="button"
+                className="hud-btn sm"
+                onClick={() => loadAll()}
+                title="Refresh telemetry"
+              >
+                ↻ Sync
+              </button>
+              <button type="button" className="hud-btn sm danger" onClick={handleLogout}>
+                Sign out
+              </button>
+            </>
+          )}
+          {!organizer && (
+            <Link href="/" className="hud-btn sm">
+              ← Team Portal
+            </Link>
+          )}
+        </div>
+      </header>
+
+      {!authChecked ? (
+        <div className="hud-auth-wrap">
+          <div className="hud-auth-card" role="status">
+            <div className="hud-eyebrow">Authorization check</div>
+            <h1>Verifying organizer session…</h1>
+            <p className="admin-note" style={{ margin: 0 }}>
+              Checking same-origin organizer credentials with mission control.
+            </p>
+          </div>
+        </div>
+      ) : !organizer ? (
+        <div className="hud-auth-wrap">
+          <motion.form
+            className="hud-auth-card"
+            onSubmit={handleLoginSubmit}
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28 }}
+          >
+            <div>
+              <div className="hud-eyebrow">Restricted access · Organizer auth</div>
+              <h1>Mission Control Sign-In</h1>
+              <p className="admin-note" style={{ margin: 0 }}>
+                Sign in with your provisioned organizer account. Sessions remain active for 8 hours
+                via HTTP-only cookie.
+              </p>
+            </div>
+
+            <label className="hud-field">
+              Organizer username
+              <input
+                className="hud-input"
+                type="text"
+                autoComplete="username"
+                placeholder="e.g. event-lead"
+                value={loginUsername}
+                disabled={loginBusy}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                required
+              />
+            </label>
+
+            <label className="hud-field">
+              Password
+              <input
+                className="hud-input"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Organizer password"
+                value={loginPassword}
+                disabled={loginBusy}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                required
+              />
+            </label>
+
+            {loginError && (
+              <div className="hud-banner error" role="alert">
+                {loginError}
+              </div>
+            )}
+
+            <button type="submit" className="hud-btn primary" disabled={loginBusy}>
+              {loginBusy ? 'Authenticating…' : 'Enter Control Room →'}
+            </button>
+
+            <Link
+              href="/"
+              style={{
+                textAlign: 'center',
+                color: 'var(--hud-muted)',
+                fontSize: '0.84rem',
+                textDecoration: 'none',
+              }}
+            >
+              Return to Team Check-In Portal
+            </Link>
+          </motion.form>
+        </div>
+      ) : (
+        <main className="hud-shell">
+          {overviewDisconnected && (
+            <div className="hud-banner error" role="alert">
+              <span>
+                <strong>Disconnected from overview telemetry.</strong> The live overview request
+                failed. Verify API connectivity and organizer session before mutating round state.
+              </span>
+              <button type="button" className="hud-btn sm danger" onClick={() => loadAll()}>
+                Retry connection
+              </button>
+            </div>
+          )}
+
+          <AnimatePresence>
+            {globalMsg && (
+              <motion.div
+                key={globalMsg.text}
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className={`hud-banner ${globalMsg.type || ''}`}
                 role="status"
                 aria-live="polite"
               >
-                {globalMsg.text}
-              </div>
+                <span>{globalMsg.text}</span>
+                <button
+                  type="button"
+                  className="hud-btn sm"
+                  onClick={() => setGlobalMsg(null)}
+                  aria-label="Dismiss status message"
+                >
+                  ✕
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-              <div className="admin-kpis">
-                <div className="admin-kpi">
-                  <span>Current round</span>
-                  <strong id="kpiRound">
-                    {roundState?.roundNo ? `Round ${roundState.roundNo}` : '—'}
-                  </strong>
+          <AnimatePresence>
+            {oneTimeCode && (
+              <motion.section
+                className="hud-code-vault"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+              >
+                <div>
+                  <div className="hud-eyebrow" style={{ color: 'var(--hud-emerald)' }}>
+                    One-time credential vault · Share privately
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 6 }}>
+                    Replacement access code for {oneTimeCode.teamName}
+                  </div>
+                  <div className="hud-code-value">{oneTimeCode.code}</div>
                 </div>
-                <div className="admin-kpi">
-                  <span>Round status</span>
-                  <strong id="kpiStatus">{roundState?.status || '—'}</strong>
-                </div>
-                <div className="admin-kpi">
-                  <span>Countdown</span>
-                  <strong id="kpiCountdown">{countdownText}</strong>
-                </div>
-              </div>
-
-              <div className="admin-grid">
-                <section className="admin-card wide">
-                  <h2>Event controls</h2>
-                  <p className="admin-note">
-                    The backend is authoritative for round state and timing. Start controls use the documented
-                    60-minute round duration. Extend requests include the currently displayed end time to prevent
-                    duplicate extensions.
-                  </p>
-                  <div className="admin-actions">
-                    <button
-                      className="primary-admin"
-                      id="startRound1"
-                      type="button"
-                      disabled={roundState?.roundNo === 1 && roundState?.status === 'running'}
-                      onClick={() =>
-                        setConfirmModal({
-                          path: '/admin/rounds/1/start',
-                          label: 'Start Round 1 for 60 minutes?',
-                        })
-                      }
-                    >
-                      Start Round 1 · 60 min
-                    </button>
-                    <button
-                      className="primary-admin"
-                      id="startRound2"
-                      type="button"
-                      disabled={roundState?.roundNo === 2 && roundState?.status === 'running'}
-                      onClick={() =>
-                        setConfirmModal({
-                          path: '/admin/rounds/2/start',
-                          label:
-                            'Start Round 2 for 60 minutes? Confirm the break has elapsed and Round 2 questions are loaded.',
-                        })
-                      }
-                    >
-                      Start Round 2 · 60 min
-                    </button>
-                    <button
-                      id="pauseRound"
-                      type="button"
-                      disabled={!(roundState?.status === 'running' && roundState?.roundNo)}
-                      onClick={() =>
-                        setConfirmModal({
-                          path: `/admin/rounds/${roundState?.roundNo}/pause`,
-                          label: 'Pause the current round and submission intake?',
-                        })
-                      }
-                    >
-                      Pause current round
-                    </button>
-                    <button
-                      id="resumeRound"
-                      type="button"
-                      disabled={!(roundState?.status === 'paused' && roundState?.roundNo)}
-                      onClick={() =>
-                        setConfirmModal({
-                          path: `/admin/rounds/${roundState?.roundNo}/resume`,
-                          label: 'Resume the paused round?',
-                        })
-                      }
-                    >
-                      Resume current round
-                    </button>
-                  </div>
-
-                  <div className="admin-form-row" style={{ marginTop: 16 }}>
-                    <label>
-                      Extend current round (minutes)
-                      <input
-                        id="extendMinutes"
-                        type="number"
-                        min="1"
-                        max="180"
-                        value={extendMinutes}
-                        onChange={(e) => setExtendMinutes(e.target.value)}
-                      />
-                    </label>
-                    <button
-                      id="extendRound"
-                      className="admin-btn"
-                      type="button"
-                      disabled={
-                        !(
-                          roundState?.status === 'running' &&
-                          roundState?.roundNo &&
-                          roundState?.endsAt
-                        )
-                      }
-                      onClick={handleExtendClick}
-                    >
-                      Extend time
-                    </button>
-                  </div>
-
-                  <div className="admin-note" id="roundDetails" style={{ marginTop: 12 }}>
-                    {roundState
-                      ? `Round ${roundState.roundNo ?? '—'} · ${roundState.status ?? 'unknown'} · Started: ${
-                          roundState.startedAt || 'Not started'
-                        } · Ends: ${roundState.endsAt || '—'}${
-                          roundState.pausedAt ? ` · Paused at: ${roundState.pausedAt}` : ''
-                        }${
-                          roundState.intermissionEndsAt
-                            ? ` · Break ends: ${roundState.intermissionEndsAt}`
-                            : ''
-                        }`
-                      : 'Round details will appear here after the API responds.'}
-                  </div>
-                </section>
-
-                <section className="admin-card wide">
-                  <h2>Registered teams</h2>
-                  <div className="admin-team-actions">
-                    <input
-                      id="teamSearch"
-                      type="search"
-                      placeholder="Search team name…"
-                      aria-label="Search team name"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                    <button className="admin-btn" id="refreshTeams" type="button" onClick={loadTeams}>
-                      Refresh teams
-                    </button>
-                  </div>
-
-                  <div className="admin-table-wrap" style={{ marginTop: 12 }}>
-                    <table className="admin-table">
-                      <thead>
-                        <tr>
-                          <th>Team</th>
-                          <th>Language</th>
-                          <th>Code version</th>
-                          <th>Action</th>
-                        </tr>
-                      </thead>
-                      <tbody id="teamsBody">
-                        {teamsLoading ? (
-                          <tr>
-                            <td colSpan={4}>Loading team roster…</td>
-                          </tr>
-                        ) : teamsError ? (
-                          <tr>
-                            <td colSpan={4}>Could not load teams: {teamsError}</td>
-                          </tr>
-                        ) : filteredTeams.length === 0 ? (
-                          <tr>
-                            <td colSpan={4}>No matching teams.</td>
-                          </tr>
-                        ) : (
-                          filteredTeams.map((t) => (
-                            <tr key={t.id}>
-                              <td>{t.name}</td>
-                              <td>{t.language || 'Not chosen'}</td>
-                              <td>{t.codeVersion ?? '—'}</td>
-                              <td>
-                                <button
-                                  className="admin-btn"
-                                  type="button"
-                                  onClick={() => {
-                                    setReplaceModal(t);
-                                    setReplaceReason('');
-                                    setReplaceStepConfirm(false);
-                                  }}
-                                >
-                                  Replace code
-                                </button>
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                  <p className="admin-note">
-                    Replacing a code signs that team out on every device. Drafts, submissions, scores, language and
-                    the round clock are preserved.
-                  </p>
-                </section>
-
-                <section className="admin-card wide">
-                  <h2>Recent organizer activity</h2>
-                  <p className="admin-note">
-                    The supplied API guide does not define an organizer-audit read endpoint. This panel therefore does
-                    not invent or display fabricated audit records. The backend records code replacement details and
-                    timestamps.
-                  </p>
-                </section>
-              </div>
-
-              <AnimatePresence>
-                {oneTimeCode && (
-                  <motion.section
-                    id="oneTimeCode"
-                    className="admin-code-once"
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="hud-btn success"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(oneTimeCode.code);
+                      setCopiedCode(true);
+                    }}
                   >
-                    <div className="admin-note">
-                      New access code for {oneTimeCode.teamName} — shown once. Share it privately.
+                    {copiedCode ? '✓ Copied privately' : 'Copy access code'}
+                  </button>
+                  <button
+                    type="button"
+                    className="hud-btn"
+                    onClick={() => setOneTimeCode(null)}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* 4 Overview KPI Cards */}
+          <section className="hud-overview-grid" aria-label="Competition overview">
+            <div className="hud-kpi">
+              <div className="hud-kpi-top">
+                <span className="hud-kpi-label">Registered Teams</span>
+                <span className="hud-pill">ROSTER</span>
+              </div>
+              <div className="hud-kpi-val">{totalTeamsCount ?? '—'}</div>
+              <div className="hud-kpi-sub">
+                R1: {overview?.questions?.['1'] ?? 0} Qs · R2: {overview?.questions?.['2'] ?? 0} Qs
+              </div>
+            </div>
+
+            <div className="hud-kpi accent-emerald">
+              <div className="hud-kpi-top">
+                <span className="hud-kpi-label">Active Teams</span>
+                <span className="hud-pill ok">{activeRatioPct}% ONLINE</span>
+              </div>
+              <div className="hud-kpi-val">{activeTeamsCount ?? '—'}</div>
+              <div className="hud-progress-track" aria-hidden="true">
+                <div className="hud-progress-fill" style={{ width: `${activeRatioPct}%` }} />
+              </div>
+            </div>
+
+            <div className="hud-kpi accent-amber">
+              <div className="hud-kpi-top">
+                <span className="hud-kpi-label">Submissions Queue</span>
+                <span
+                  className={`hud-pill ${
+                    (overview?.recentErrors ?? 0) > 0 ? 'bad' : 'ok'
+                  }`}
+                >
+                  {overview?.recentErrors ?? 0} ERR / 15M
+                </span>
+              </div>
+              <div className="hud-kpi-val">
+                {overview ? `${overview.queued ?? 0} / ${overview.running ?? 0}` : '—'}
+              </div>
+              <div className="hud-kpi-sub">
+                Queued / Running
+                {overview?.oldestQueuedAt
+                  ? ` · Oldest ${fmtRelativeAge(overview.oldestQueuedAt, serverNowMs)}`
+                  : ''}
+              </div>
+            </div>
+
+            <div className="hud-kpi accent-cyan">
+              <div className="hud-kpi-top">
+                <span className="hud-kpi-label">Current Round</span>
+                <span className={`hud-pill ${currentRoundMeta.tone}`}>
+                  {currentRoundMeta.label}
+                </span>
+              </div>
+              <div className="hud-kpi-val">
+                {roundState?.roundNo ? `Round 0${roundState.roundNo}` : '—'}
+              </div>
+              <div className="hud-kpi-sub">
+                {lastSyncedAt
+                  ? `Synced ${lastSyncedAt.toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}`
+                  : 'Syncing…'}
+              </div>
+            </div>
+          </section>
+
+          {/* Countdown Timer HUD */}
+          <section className="hud-clock-card" aria-label="Server synchronized round timer">
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span className="hud-eyebrow" style={{ margin: 0 }}>
+                  Server-authoritative match clock
+                </span>
+                <span className={`hud-pill ${currentRoundMeta.tone}`}>
+                  <span
+                    className={`hud-dot ${roundState?.status === 'running' ? 'pulse' : ''}`}
+                  />
+                  {currentRoundMeta.label}
+                </span>
+              </div>
+
+              <div
+                className={`hud-timer-digits ${roundState?.status || ''} ${
+                  roundState?.status === 'running' &&
+                  remainingSeconds !== null &&
+                  remainingSeconds <= 300
+                    ? 'low'
+                    : ''
+                }`}
+              >
+                {countdownDisplay}
+              </div>
+
+              <div className="hud-progress-track" style={{ height: 7 }}>
+                <div className="hud-progress-fill" style={{ width: `${timeProgressPct}%` }} />
+              </div>
+            </div>
+
+            <div className="hud-clock-meta">
+              <div className="hud-meta-box">
+                <span>Started At</span>
+                <strong>{fmtTimestamp(roundState?.startedAt)}</strong>
+              </div>
+              <div className="hud-meta-box">
+                <span>Ends At</span>
+                <strong>{fmtTimestamp(roundState?.endsAt)}</strong>
+              </div>
+              <div className="hud-meta-box">
+                <span>Paused At</span>
+                <strong>{fmtTimestamp(roundState?.pausedAt)}</strong>
+              </div>
+              <div className="hud-meta-box">
+                <span>Intermission Ends</span>
+                <strong>{fmtTimestamp(roundState?.intermissionEndsAt)}</strong>
+              </div>
+            </div>
+          </section>
+
+          {/* Round 1 and Round 2 Management Cards */}
+          <section className="hud-rounds-grid" aria-label="Round management">
+            {[1, 2].map((rNo) => {
+              const isCurrent = roundState?.roundNo === rNo;
+              const effectiveStatus = isCurrent
+                ? roundState?.status
+                : rNo === 1 && roundState?.roundNo === 2
+                ? 'ended'
+                : 'scheduled';
+              const meta = statusMeta(effectiveStatus);
+              const qCount = overview?.questions?.[String(rNo)] ?? 0;
+
+              const canStart = isCurrent && roundState?.status === 'scheduled';
+              const canPause = isCurrent && roundState?.status === 'running';
+              const canResume = isCurrent && roundState?.status === 'paused';
+              const canExtend =
+                isCurrent &&
+                (roundState?.status === 'running' || roundState?.status === 'paused') &&
+                Boolean(roundState?.endsAt);
+
+              return (
+                <div
+                  key={rNo}
+                  className={`hud-panel hud-round-card ${isCurrent ? 'active' : ''}`}
+                >
+                  <div className="hud-panel-head" style={{ marginBottom: 0 }}>
+                    <div>
+                      <div className="hud-eyebrow">Match Phase 0{rNo}</div>
+                      <h2 className="hud-panel-title">{ROUND_TITLES[rNo].name}</h2>
+                      <p className="admin-note" style={{ margin: '4px 0 0' }}>
+                        {ROUND_TITLES[rNo].subtitle}
+                      </p>
                     </div>
-                    <p>
-                      <strong>{oneTimeCode.code}</strong>
-                    </p>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className={`hud-pill ${qCount > 0 ? 'cyan' : 'warn'}`}>
+                        {qCount} Qs loaded
+                      </span>
+                      <span className={`hud-pill ${meta.tone}`}>{meta.label}</span>
+                    </div>
+                  </div>
+
+                  <div className="hud-round-actions">
                     <button
                       type="button"
-                      id="copyNewCode"
-                      className="admin-btn"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(oneTimeCode.code);
-                        setGlobalMsg({
-                          text: 'Replacement access code copied. Share it privately; it is not stored by this page.',
-                          type: 'success',
-                        });
+                      className="hud-btn success"
+                      disabled={!canStart}
+                      onClick={() => requestRoundAction(rNo, 'start')}
+                    >
+                      ▶ Start Round {rNo}
+                    </button>
+                    <button
+                      type="button"
+                      className="hud-btn warn"
+                      disabled={!canPause}
+                      onClick={() => requestRoundAction(rNo, 'pause')}
+                    >
+                      ❚❚ Pause
+                    </button>
+                    <button
+                      type="button"
+                      className="hud-btn primary"
+                      disabled={!canResume}
+                      onClick={() => requestRoundAction(rNo, 'resume')}
+                    >
+                      ▶ Resume
+                    </button>
+                  </div>
+
+                  <div className="hud-extend-row">
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: '0.8rem',
+                        color: 'var(--hud-muted)',
                       }}
                     >
-                      Copy access code
+                      Extend (1–60m)
+                      <input
+                        className="hud-extend-input"
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={extendByRound[rNo]}
+                        disabled={!canExtend}
+                        onChange={(e) =>
+                          setExtendByRound((prev) => ({ ...prev, [rNo]: e.target.value }))
+                        }
+                      />
+                    </label>
+                    <div className="hud-presets">
+                      {[5, 10, 15].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="hud-btn sm"
+                          disabled={!canExtend}
+                          onClick={() =>
+                            setExtendByRound((prev) => ({ ...prev, [rNo]: String(preset) }))
+                          }
+                        >
+                          +{preset}m
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="hud-btn sm primary"
+                      disabled={!canExtend}
+                      onClick={() => requestRoundExtend(rNo)}
+                    >
+                      Extend
                     </button>
-                  </motion.section>
-                )}
-              </AnimatePresence>
-            </motion.section>
-          )}
-        </main>
-      </div>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
 
-      {/* Confirmation dialog for round controls */}
+          {/* Team Management Table */}
+          <section className="hud-panel" aria-label="Team roster management">
+            <div className="hud-panel-head">
+              <div>
+                <div className="hud-eyebrow">Squad Roster &amp; Recovery</div>
+                <h2 className="hud-panel-title">Registered Teams ({filteredTeams.length})</h2>
+              </div>
+              <button
+                type="button"
+                className="hud-btn sm"
+                onClick={() => loadAll()}
+                disabled={teamsLoading}
+              >
+                ↻ Refresh Roster
+              </button>
+            </div>
+
+            <div className="hud-toolbar">
+              <div className="hud-search-group">
+                <input
+                  type="search"
+                  className="hud-input hud-search-input"
+                  placeholder="Search team name, language, or ID…"
+                  aria-label="Search teams"
+                  value={teamSearch}
+                  onChange={(e) => setTeamSearch(e.target.value)}
+                />
+                <div className="hud-filter-tabs" role="group" aria-label="Session filter">
+                  {[
+                    ['all', 'All'],
+                    ['active', 'Active'],
+                    ['offline', 'Offline'],
+                  ].map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`hud-filter-tab ${sessionFilter === id ? 'active' : ''}`}
+                      onClick={() => setSessionFilter(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="hud-kpi-sub">
+                Showing {filteredTeams.length} of {teams.length} teams
+              </span>
+            </div>
+
+            <div className="hud-table-wrap">
+              <table className="hud-table">
+                <thead>
+                  <tr>
+                    <th>Team</th>
+                    <th>Language</th>
+                    <th>Session Status</th>
+                    <th>Code Ver.</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {teamsLoading && teams.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ color: 'var(--hud-muted)' }}>
+                        Loading squad roster…
+                      </td>
+                    </tr>
+                  ) : teamsError ? (
+                    <tr>
+                      <td colSpan={5} style={{ color: 'var(--hud-rose)' }}>
+                        Could not load teams: {teamsError}
+                      </td>
+                    </tr>
+                  ) : filteredTeams.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ color: 'var(--hud-muted)' }}>
+                        No teams match the current search or filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTeams.map((t) => {
+                      const hasSession = Boolean(t.sessionId);
+                      const langLabel = t.language
+                        ? LANGUAGE_MAP[t.language]?.name || t.language
+                        : 'Not chosen';
+                      return (
+                        <tr key={t.id}>
+                          <td>
+                            <div style={{ fontWeight: 700 }}>{t.name}</div>
+                            <div
+                              style={{
+                                fontSize: '0.74rem',
+                                fontFamily: 'var(--mono)',
+                                color: 'var(--hud-muted)',
+                              }}
+                            >
+                              ID #{t.id}
+                            </div>
+                          </td>
+                          <td>
+                            <span className="hud-lang-tag">{langLabel}</span>
+                          </td>
+                          <td>
+                            {hasSession ? (
+                              <div style={{ display: 'grid', gap: 3 }}>
+                                <span className="hud-pill ok" style={{ width: 'fit-content' }}>
+                                  <span className="hud-dot pulse" />
+                                  Active
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '0.74rem',
+                                    fontFamily: 'var(--mono)',
+                                    color: 'var(--hud-muted)',
+                                  }}
+                                >
+                                  Exp {fmtTimestamp(t.sessionExpiresAt)} · {t.sessionId.slice(0, 8)}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="hud-pill">Offline</span>
+                            )}
+                          </td>
+                          <td>
+                            <span style={{ fontFamily: 'var(--mono)', fontWeight: 600 }}>
+                              v{t.codeVersion ?? 1}
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="hud-btn sm warn"
+                                disabled={!hasSession}
+                                title={
+                                  hasSession
+                                    ? 'Release active session lock'
+                                    : 'No active session to release'
+                                }
+                                onClick={() => {
+                                  setReleaseModal(t);
+                                  setReleaseReason('');
+                                }}
+                              >
+                                Release Session
+                              </button>
+                              <button
+                                type="button"
+                                className="hud-btn sm danger"
+                                onClick={() => {
+                                  setReplaceModal(t);
+                                  setReplaceReason('');
+                                  setReplaceStepConfirm(false);
+                                }}
+                              >
+                                Replace Code
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Judge Errors & Recent Activity Timeline */}
+          <section className="hud-two-col">
+            <div className="hud-panel" aria-label="Judge errors monitoring">
+              <div className="hud-panel-head">
+                <div>
+                  <div className="hud-eyebrow">Execution Telemetry</div>
+                  <h2 className="hud-panel-title">Judge Errors Monitor</h2>
+                </div>
+                <span className={`hud-pill ${judgeErrors.length > 0 ? 'bad' : 'ok'}`}>
+                  {judgeErrors.length} Internal Errors
+                </span>
+              </div>
+
+              {judgeErrorsErr ? (
+                <div className="hud-banner error">{judgeErrorsErr}</div>
+              ) : judgeErrors.length === 0 ? (
+                <div className="hud-banner success">
+                  All clear — no internal Judge0 errors recorded.
+                </div>
+              ) : (
+                <div className="hud-scroll-list">
+                  {judgeErrors.map((errItem) => (
+                    <div key={errItem.submissionId} className="hud-error-item">
+                      <div className="hud-error-top">
+                        <strong style={{ fontFamily: 'var(--mono)', color: '#ffdce5' }}>
+                          Receipt #{errItem.submissionId} · {errItem.teamName}
+                        </strong>
+                        <span className="hud-pill bad">
+                          {LANGUAGE_MAP[errItem.language]?.name || errItem.language}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          fontSize: '0.78rem',
+                          fontFamily: 'var(--mono)',
+                          color: 'var(--hud-muted)',
+                        }}
+                      >
+                        <span>
+                          Challenge #{errItem.challengeId} · Team #{errItem.teamId}
+                        </span>
+                        <span>
+                          {fmtTimestamp(errItem.submittedAt)} (
+                          {fmtRelativeAge(errItem.submittedAt, serverNowMs)})
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="hud-panel" aria-label="Recent organizer activity timeline">
+              <div className="hud-panel-head">
+                <div>
+                  <div className="hud-eyebrow">Audit Stream · Latest 50</div>
+                  <h2 className="hud-panel-title">Recent Activity Timeline</h2>
+                </div>
+                <span className="hud-pill cyan">{activity.length} Events</span>
+              </div>
+
+              {activityErr ? (
+                <div className="hud-banner error">{activityErr}</div>
+              ) : activity.length === 0 ? (
+                <p className="admin-note" style={{ margin: 0 }}>
+                  No organizer events recorded yet.
+                </p>
+              ) : (
+                <div className="hud-timeline">
+                  {activity.map((entry) => {
+                    const badge = actionLabel(entry.action);
+                    const targetTeam = entry.teamId
+                      ? teamNameById.get(entry.teamId) || `Team #${entry.teamId}`
+                      : null;
+                    return (
+                      <div key={entry.id} className="hud-timeline-item">
+                        <div className="hud-timeline-head">
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <span className={`hud-pill ${badge.tone}`}>{badge.text}</span>
+                            {entry.roundNo ? (
+                              <span className="hud-pill">Round {entry.roundNo}</span>
+                            ) : null}
+                            {targetTeam ? <span className="hud-pill">{targetTeam}</span> : null}
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontFamily: 'var(--mono)',
+                              color: 'var(--hud-muted)',
+                            }}
+                          >
+                            {fmtTimestamp(entry.createdAt)} ·{' '}
+                            {fmtRelativeAge(entry.createdAt, serverNowMs)}
+                          </span>
+                        </div>
+                        {entry.message && (
+                          <div style={{ fontSize: '0.86rem', color: 'var(--hud-text)', lineHeight: 1.45 }}>
+                            {entry.message}
+                          </div>
+                        )}
+                        <div
+                          style={{
+                            fontSize: '0.74rem',
+                            fontFamily: 'var(--mono)',
+                            color: 'var(--hud-muted)',
+                          }}
+                        >
+                          By: {entry.organizer || 'Legacy / System'}
+                          {entry.endsAt ? ` · Deadline: ${fmtTimestamp(entry.endsAt)}` : ''}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Announcement Composer with Live Preview & Character Counter */}
+          <section className="hud-panel" aria-label="Announcement composer">
+            <div className="hud-panel-head">
+              <div>
+                <div className="hud-eyebrow">Fleet Broadcast</div>
+                <h2 className="hud-panel-title">Announcement Composer</h2>
+              </div>
+              <span className={`hud-char-counter ${charTone}`}>{charCount} / 500 chars</span>
+            </div>
+
+            <form className="hud-announce-grid" onSubmit={handleAnnouncementSubmit}>
+              <div style={{ display: 'grid', gap: 10 }}>
+                <label className="hud-field">
+                  Broadcast message (plain text, max 500 characters)
+                  <textarea
+                    className="hud-textarea"
+                    maxLength={500}
+                    placeholder="e.g. Round 1 ends in 10 minutes. Save your drafts and submit final fixes."
+                    value={announcementDraft}
+                    onChange={(e) => setAnnouncementDraft(e.target.value)}
+                  />
+                </label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span className="admin-note" style={{ margin: 0 }}>
+                    Teams receive updates in the Waiting Room &amp; Arena notification bell within 5s.
+                  </span>
+                  <button
+                    type="submit"
+                    className="hud-btn primary"
+                    disabled={
+                      !announcementDraft.trim() ||
+                      announcementDraft.length > 500 ||
+                      sendingAnnouncement
+                    }
+                  >
+                    Preview &amp; Send Broadcast →
+                  </button>
+                </div>
+              </div>
+
+              <div className="hud-announce-preview" aria-label="Message preview">
+                <div>
+                  <div className="hud-eyebrow">Live Team Bell Preview</div>
+                  <div className="hud-preview-bubble">
+                    {announcementDraft.trim()
+                      ? announcementDraft.trim()
+                      : 'Your plain-text announcement preview will appear here before sending…'}
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: '0.75rem',
+                    fontFamily: 'var(--mono)',
+                    color: 'var(--hud-muted)',
+                  }}
+                >
+                  <span>Sender: {organizer}</span>
+                  <span>Rendered as plain text</span>
+                </div>
+              </div>
+            </form>
+          </section>
+        </main>
+      )}
+
+      {/* Confirmation dialog for round & announcement actions */}
       <AnimatePresence>
         {confirmModal && (
           <motion.div
@@ -583,11 +1398,17 @@ export default function AdminControlRoom() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 10 }}
             >
-              <div className="label">Confirm action</div>
-              <p style={{ margin: 0, lineHeight: 1.5 }}>{confirmModal.label}</p>
-              <div className="admin-actions" style={{ justifyContent: 'flex-end', marginTop: 4 }}>
+              <div className="hud-eyebrow">Confirm organizer action</div>
+              <h2 style={{ margin: 0, fontSize: '1.15rem' }}>{confirmModal.title}</h2>
+              {confirmModal.detail && (
+                <p className="admin-note" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                  {confirmModal.detail}
+                </p>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
                 <button
                   type="button"
+                  className="hud-btn"
                   disabled={busyAction}
                   onClick={() => setConfirmModal(null)}
                 >
@@ -595,11 +1416,11 @@ export default function AdminControlRoom() {
                 </button>
                 <button
                   type="button"
-                  className="primary-admin"
+                  className="hud-btn primary"
                   disabled={busyAction}
-                  onClick={executeConfirmedAction}
+                  onClick={executeRoundConfirmation}
                 >
-                  {busyAction ? 'Processing…' : 'Confirm'}
+                  {busyAction ? 'Executing…' : 'Confirm'}
                 </button>
               </div>
             </motion.div>
@@ -607,7 +1428,84 @@ export default function AdminControlRoom() {
         )}
       </AnimatePresence>
 
-      {/* Replace team code dialog */}
+      {/* Release session dialog */}
+      <AnimatePresence>
+        {releaseModal && (
+          <motion.div
+            className="modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.form
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              onSubmit={handleReleaseSessionSubmit}
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+            >
+              <div className="hud-eyebrow" style={{ color: 'var(--hud-amber)' }}>
+                Release active session
+              </div>
+              <h2 style={{ margin: 0 }}>{releaseModal.name}</h2>
+              <p className="admin-note" style={{ margin: 0 }}>
+                Clears the active browser lock so the team can sign back in with their existing
+                code. Drafts, language, submissions, and progress remain intact.
+              </p>
+
+              <label className="hud-field">
+                Reason (required, max 300 chars)
+                <input
+                  className="hud-input"
+                  type="text"
+                  maxLength={300}
+                  placeholder="e.g. Workstation browser closed unexpectedly"
+                  value={releaseReason}
+                  disabled={busyAction}
+                  onChange={(e) => setReleaseReason(e.target.value)}
+                  required
+                />
+              </label>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {['Workstation crashed', 'Browser closed without sign-out'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="hud-btn sm"
+                    disabled={busyAction}
+                    onClick={() => setReleaseReason(preset)}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="hud-btn"
+                  disabled={busyAction}
+                  onClick={() => setReleaseModal(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="hud-btn warn"
+                  disabled={!releaseReason.trim() || busyAction}
+                >
+                  {busyAction ? 'Releasing…' : 'Release Session'}
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Replace team access code dialog */}
       <AnimatePresence>
         {replaceModal && (
           <motion.div
@@ -616,41 +1514,49 @@ export default function AdminControlRoom() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
           >
-            <motion.div
+            <motion.form
               className="modal-card"
               role="dialog"
               aria-modal="true"
+              onSubmit={handleReplaceCodeSubmit}
               initial={{ opacity: 0, scale: 0.94, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 10 }}
             >
-              <div className="label">Replace access code</div>
+              <div className="hud-eyebrow" style={{ color: 'var(--hud-rose)' }}>
+                Replace access code (v{replaceModal.codeVersion ?? 1})
+              </div>
               <h2 style={{ margin: 0 }}>{replaceModal.name}</h2>
               <p className="admin-note" style={{ margin: 0 }}>
-                All devices for this team will be signed out. Their drafts, submissions, scores, language and round
-                clock remain intact.
+                All active devices for this team will be signed out immediately. Drafts, scores,
+                language, and the round clock remain intact.
               </p>
 
-              <label>
-                Reason for replacement
+              <label className="hud-field">
+                Reason for replacement (max 300 chars)
                 <input
+                  className="hud-input"
                   type="text"
-                  placeholder="e.g. Lost access on main station"
+                  maxLength={300}
+                  placeholder="e.g. Lost access code on station 04"
                   value={replaceReason}
                   disabled={replaceStepConfirm || busyAction}
                   onChange={(e) => setReplaceReason(e.target.value)}
+                  required
                 />
               </label>
 
               {replaceStepConfirm && (
-                <div className="admin-alert error" style={{ margin: 0 }}>
-                  Confirm code replacement for {replaceModal.name}? This action signs out every device for this team.
+                <div className="hud-banner error" style={{ margin: 0 }}>
+                  Confirm code replacement for {replaceModal.name}? The old code stops working
+                  immediately.
                 </div>
               )}
 
-              <div className="admin-actions" style={{ justifyContent: 'flex-end', marginTop: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
                 <button
                   type="button"
+                  className="hud-btn"
                   disabled={busyAction}
                   onClick={() => {
                     setReplaceModal(null);
@@ -660,22 +1566,21 @@ export default function AdminControlRoom() {
                   Cancel
                 </button>
                 <button
-                  type="button"
-                  className={replaceStepConfirm ? 'danger' : 'primary-admin'}
+                  type="submit"
+                  className={`hud-btn ${replaceStepConfirm ? 'danger' : 'primary'}`}
                   disabled={!replaceReason.trim() || busyAction}
-                  onClick={handleReplaceCodeSubmit}
                 >
                   {busyAction
                     ? 'Replacing…'
                     : replaceStepConfirm
-                    ? 'Confirm replacement'
+                    ? 'Confirm Replacement'
                     : 'Continue'}
                 </button>
               </div>
-            </motion.div>
+            </motion.form>
           </motion.div>
         )}
       </AnimatePresence>
-    </>
+    </div>
   );
 }

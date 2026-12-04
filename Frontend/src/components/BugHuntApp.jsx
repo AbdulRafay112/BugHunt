@@ -10,16 +10,19 @@ import {
 } from '@/lib/gameData';
 import SpaceBackdrop from './SpaceBackdrop';
 import TopBar from './TopBar';
-import LoginScreen from './LoginScreen';
-import WaitingRoomScreen from './WaitingRoomScreen';
+import SignalCheckIn from './SignalCheckIn';
 import ArenaScreen from './ArenaScreen';
 import LeaderboardScreen from './LeaderboardScreen';
 import ConfettiBurst from './ConfettiBurst';
-import GlassShatterTransition from './GlassShatterTransition';
 
 const SESSION_KEY = 'bughunt.session.v2';
 const PENDING_SUB_KEY = 'bughunt.pendingSubmission.v2';
 const LOCAL_DRAFTS_KEY = 'bughunt.localDrafts.v2';
+const PALETTE_KEY = 'bughunt.palette';
+const READ_ANNOUNCEMENT_KEY = 'bughunt.readAnnouncementId';
+const palettes = [
+  ['purple', 'Deep Violet'], ['teal', 'Aurora Teal'], ['gold', 'Solar Amber'], ['ice', 'Ice Blue'],
+];
 
 function makeIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -32,8 +35,10 @@ export default function BugHuntApp({ initialServerNow }) {
   const [screen, setScreen] = useState('s-login');
   const [token, setToken] = useState(null);
   const [team, setTeam] = useState(null);
-  const [selectedRound, setSelectedRound] = useState(null);
-  const selectedRoundRef = useRef(null);
+  const [restoring, setRestoring] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const palette = 'ice';
+  const sessionRef = useRef(null);
 
   const [roundState, setRoundState] = useState(null);
   const [roundError, setRoundError] = useState('');
@@ -71,15 +76,17 @@ export default function BugHuntApp({ initialServerNow }) {
   const [cheerCount, setCheerCount] = useState(0);
   const [notice, setNotice] = useState('');
   const [burstKey, setBurstKey] = useState(0);
-  const [shatterState, setShatterState] = useState({ active: false, roundNo: 1 });
 
   const [popup, setPopup] = useState(null);
+  const [introKey, setIntroKey] = useState(0);
+  const [announcement, setAnnouncement] = useState(null);
+  const [readAnnouncementId, setReadAnnouncementId] = useState(null);
   const popupTimerRef = useRef(null);
   const draftSaveTimerRef = useRef(null);
   const verdictPollTimerRef = useRef(null);
-  const shatterTimerRef = useRef(null);
   const prevRoundKeyRef = useRef(null);
   const prevClearedRoomsRef = useRef(new Set());
+  const prevAnnouncementIdRef = useRef(undefined);
 
   const rooms = useMemo(() => buildRoomsFromChallenges(challenges), [challenges]);
   const curRoom = rooms[roomIndex] || null;
@@ -93,38 +100,28 @@ export default function BugHuntApp({ initialServerNow }) {
     }, 3000);
   }, []);
 
-  const triggerGlassShatterEnter = useCallback((targetRoundNo = 1) => {
-    if (shatterTimerRef.current) {
-      clearTimeout(shatterTimerRef.current.reveal);
-      clearTimeout(shatterTimerRef.current.done);
-    }
-    setShatterState({ active: true, roundNo: targetRoundNo });
-    const reveal = setTimeout(() => {
-      setScreen('s-arena');
-      if (typeof window !== 'undefined') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    }, 240);
-    const done = setTimeout(() => {
-      setShatterState({ active: false, roundNo: targetRoundNo });
-    }, 1100);
-    shatterTimerRef.current = { reveal, done };
-  }, []);
-
   const signOut = useCallback(
     (reasonMsg) => {
+      sessionRef.current = null;
       setToken(null);
       setTeam(null);
-      setSelectedRound(null);
-      selectedRoundRef.current = null;
+      setSubmitting(false);
+      setCooldownSeconds(0);
+      setNotice('');
+      setRoundError('');
+      setRoomIndex(0);
+      setQIdx(0);
       setRoundState(null);
       setChallenges([]);
       setSelectedDetail(null);
       setActiveVerdict(null);
       setRecentVerdicts([]);
       setCodeValue('');
+      setAnnouncement(null);
       setScreen('s-login');
       prevRoundKeyRef.current = null;
+      prevClearedRoomsRef.current = new Set();
+      prevAnnouncementIdRef.current = undefined;
       if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
       try {
@@ -136,11 +133,26 @@ export default function BugHuntApp({ initialServerNow }) {
     [showPopup]
   );
 
+  async function handleLogout() {
+    if (!token || loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await teamApi.logout(token);
+      if (sessionRef.current === token) signOut();
+    } catch {
+      showPopup('Could not confirm sign-out. Please try again before switching devices.');
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
   const handleTeamApiError = useCallback(
     async (err, fallbackToken) => {
       if (!(err instanceof ApiError)) return false;
       if (err.status === 401) {
-        signOut('Session expired or access code was replaced. Please sign in again.');
+        if ((fallbackToken || token) === sessionRef.current) {
+          signOut('Session expired or access code was replaced. Please sign in again.');
+        }
         return true;
       }
       if (err.status === 409 && err.code === 'language_required') {
@@ -178,11 +190,10 @@ export default function BugHuntApp({ initialServerNow }) {
         if (!raw) return;
         const saved = JSON.parse(raw);
         if (!saved?.token) return;
-        setToken(saved.token);
-        if (saved.team) setTeam(saved.team);
-
         const me = await teamApi.me(saved.token);
         if (cancelled) return;
+        sessionRef.current = saved.token;
+        setToken(saved.token);
         setTeam(me);
         localStorage.setItem(SESSION_KEY, JSON.stringify({ token: saved.token, team: me }));
         setScreen((cur) => (cur === 's-login' ? 's-waiting' : cur));
@@ -190,20 +201,44 @@ export default function BugHuntApp({ initialServerNow }) {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
           signOut();
+        } else {
+          showPopup('Could not restore your session. Refresh to reconnect.');
         }
+      } finally {
+        if (!cancelled) setRestoring(false);
       }
     })();
+    function syncStorage(event) {
+      if (event.key === SESSION_KEY && !event.newValue && sessionRef.current) signOut();
+    }
+    window.addEventListener('storage', syncStorage);
     return () => {
       cancelled = true;
+      window.removeEventListener('storage', syncStorage);
     };
-  }, [signOut]);
+  }, [signOut, showPopup]);
+
+  useEffect(() => {
+    try {
+      const savedReadId = localStorage.getItem(READ_ANNOUNCEMENT_KEY);
+      if (savedReadId !== null && /^\d+$/.test(savedReadId)) setReadAnnouncementId(Number(savedReadId));
+    } catch {}
+  }, []);
+
+  const markAnnouncementRead = useCallback(() => {
+    if (!announcement?.id) return;
+    setReadAnnouncementId(announcement.id);
+    try {
+      localStorage.setItem(READ_ANNOUNCEMENT_KEY, String(announcement.id));
+    } catch {}
+  }, [announcement]);
 
   const fetchSummary = useCallback(
     async (tok) => {
       if (!tok) return;
       try {
         const data = await teamApi.summary(tok);
-        if (data) setSummary(data);
+        if (data && sessionRef.current === tok) setSummary(data);
       } catch (err) {
         await handleTeamApiError(err, tok);
       }
@@ -216,7 +251,7 @@ export default function BugHuntApp({ initialServerNow }) {
       if (!tok) return;
       try {
         const list = await teamApi.challenges(tok);
-        if (Array.isArray(list)) {
+        if (Array.isArray(list) && sessionRef.current === tok) {
           setChallenges(list);
           const nextRooms = buildRoomsFromChallenges(list);
           const newlyCleared = nextRooms.filter(
@@ -256,6 +291,7 @@ export default function BugHuntApp({ initialServerNow }) {
       if (!tok || !hasLang) return;
       try {
         const r = await teamApi.currentRound(tok);
+        if (sessionRef.current !== tok) return;
         setRoundError('');
         setRoundState(r);
         if (r?.serverTime) {
@@ -265,61 +301,30 @@ export default function BugHuntApp({ initialServerNow }) {
         const key = `${r?.roundNo ?? ''}:${r?.status ?? ''}`;
         const prevKey = prevRoundKeyRef.current;
         prevRoundKeyRef.current = key;
-        const chosenRound = selectedRoundRef.current;
 
-        if (
-          (r?.status === 'running' || r?.status === 'paused') &&
-          chosenRound &&
-          r?.roundNo === chosenRound
-        ) {
-          if (key !== prevKey || challenges.length === 0) {
+        if (r?.status === 'running' || r?.status === 'paused') {
+          if (key !== prevKey) {
             if (prevKey && !prevKey.startsWith(`${r?.roundNo ?? ''}:`)) {
               setRoomIndex(0);
               setQIdx(0);
             }
             await Promise.all([fetchChallenges(tok), fetchSummary(tok)]);
-            setScreen((cur) => {
-              if (cur === 's-waiting' || cur === 's-login') {
-                triggerGlassShatterEnter(r?.roundNo || 1);
-              }
-              return cur;
-            });
+            if (sessionRef.current !== tok) return;
+            setScreen((cur) => (cur === 's-waiting' || cur === 's-login' ? 's-arena' : cur));
           }
-        } else if (
-          r?.status === 'scheduled' ||
-          r?.status === 'intermission' ||
-          r?.status === 'ended' ||
-          (chosenRound && r?.roundNo && r.roundNo !== chosenRound)
-        ) {
-          if (r?.status !== 'ended') {
-            setChallenges([]);
-            setSelectedDetail(null);
-          }
-          setScreen((cur) => {
-            if (cur === 's-arena') {
-              setSelectedRound(null);
-              selectedRoundRef.current = null;
-              showPopup(
-                r?.status === 'intermission'
-                  ? 'Round 1 ended. Redirected to Waiting Room.'
-                  : r?.status === 'ended'
-                  ? 'Round ended. Redirected to Waiting Room.'
-                  : 'Waiting for organizer to start the round.',
-                'info'
-              );
-              return 's-waiting';
-            }
-            return cur;
-          });
+        } else if (['scheduled', 'intermission', 'ended'].includes(r?.status)) {
+          setChallenges([]);
+          setSelectedDetail(null);
+          setScreen((cur) => (cur === 's-arena' ? 's-waiting' : cur));
         }
       } catch (err) {
         const handled = await handleTeamApiError(err, tok);
-        if (!handled) {
+        if (!handled && sessionRef.current === tok) {
           setRoundError(err?.message || 'Waiting for backend connection…');
         }
       }
     },
-    [challenges.length, fetchChallenges, fetchSummary, handleTeamApiError, showPopup, triggerGlassShatterEnter]
+    [fetchChallenges, fetchSummary, handleTeamApiError]
   );
 
   useEffect(() => {
@@ -358,6 +363,56 @@ export default function BugHuntApp({ initialServerNow }) {
     }, 5000);
     return () => clearInterval(id);
   }, [screen, token, fetchLeaderboard]);
+
+  // Poll GET /announcements/latest every 5s in waiting room and arena
+  const fetchAnnouncement = useCallback(
+    async (tok) => {
+      if (!tok) return;
+      try {
+        const data = await teamApi.latestAnnouncement(tok);
+        if (sessionRef.current !== tok) return;
+        if (!data) {
+          setAnnouncement(null);
+          prevAnnouncementIdRef.current = null;
+          return;
+        }
+        setAnnouncement(data);
+        if (
+          prevAnnouncementIdRef.current !== undefined &&
+          prevAnnouncementIdRef.current !== data.id
+        ) {
+          showPopup('New organizer announcement received — check the notification bell.', 'info');
+        }
+        prevAnnouncementIdRef.current = data.id;
+      } catch (err) {
+        await handleTeamApiError(err, tok);
+      }
+    },
+    [handleTeamApiError, showPopup]
+  );
+
+  useEffect(() => {
+    if (!token) return;
+    fetchAnnouncement(token);
+
+    const intervalId = setInterval(() => {
+      if (!document.hidden) fetchAnnouncement(token);
+    }, 5000);
+
+    const onVisible = () => {
+      if (!document.hidden) fetchAnnouncement(token);
+    };
+    const onFocus = () => fetchAnnouncement(token);
+
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [token, fetchAnnouncement]);
 
   // 1-second local countdown timer synced to serverTime
   useEffect(() => {
@@ -475,6 +530,7 @@ export default function BugHuntApp({ initialServerNow }) {
       const step = async () => {
         try {
           const verdict = await teamApi.submission(tok, submissionId);
+          if (sessionRef.current !== tok) return;
           setActiveVerdict(verdict);
 
           if (verdict.status === 'queued' || verdict.status === 'running') {
@@ -512,7 +568,7 @@ export default function BugHuntApp({ initialServerNow }) {
           }
         } catch (err) {
           const handled = await handleTeamApiError(err, tok);
-          if (!handled) {
+          if (!handled && sessionRef.current === tok) {
             verdictPollTimerRef.current = setTimeout(step, 2000);
           } else {
             setSubmitting(false);
@@ -544,24 +600,22 @@ export default function BugHuntApp({ initialServerNow }) {
     const res = await teamApi.login(teamNameInput, accessCodeInput);
     const nextToken = res.token;
     const nextTeam = res.team;
+    sessionRef.current = nextToken;
     setToken(nextToken);
     setTeam(nextTeam);
-    setSelectedRound(null);
-    selectedRoundRef.current = null;
     setScreen('s-waiting');
     try {
       localStorage.setItem('bughunt.role', 'team');
       localStorage.setItem(SESSION_KEY, JSON.stringify({ token: nextToken, team: nextTeam }));
     } catch {}
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    window.scrollTo({ top: 0 });
   }
 
   async function handleLockLanguage(chosenLang) {
     if (!token) return;
     try {
       const updatedTeam = await teamApi.setLanguage(token, chosenLang);
+      if (sessionRef.current !== token) return;
       setTeam(updatedTeam);
       try {
         localStorage.setItem(SESSION_KEY, JSON.stringify({ token, team: updatedTeam }));
@@ -571,6 +625,7 @@ export default function BugHuntApp({ initialServerNow }) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'language_already_selected') {
         const me = await teamApi.me(token);
+        if (sessionRef.current !== token) return;
         setTeam(me);
         try {
           localStorage.setItem(SESSION_KEY, JSON.stringify({ token, team: me }));
@@ -578,21 +633,6 @@ export default function BugHuntApp({ initialServerNow }) {
         return;
       }
       throw err;
-    }
-  }
-
-  async function handleSelectRound(roundNo) {
-    setSelectedRound(roundNo);
-    selectedRoundRef.current = roundNo;
-    if (!roundNo || !token || !team?.language) return;
-    if (
-      roundState?.roundNo === roundNo &&
-      (roundState?.status === 'running' || roundState?.status === 'paused')
-    ) {
-      await Promise.all([fetchChallenges(token), fetchSummary(token)]);
-      triggerGlassShatterEnter(roundNo);
-    } else {
-      fetchRoundStatus(token, true);
     }
   }
 
@@ -618,14 +658,9 @@ export default function BugHuntApp({ initialServerNow }) {
         setScreen('s-waiting');
         return;
       }
-      if (!selectedRound) {
-        showPopup('Select a round in the waiting room first.');
-        setScreen('s-waiting');
-        return;
-      }
       const st = roundState?.status;
-      if (roundState?.roundNo !== selectedRound || (st !== 'running' && st !== 'paused')) {
-        showPopup('Waiting for organizers to start the selected round.');
+      if (st !== 'running' && st !== 'paused') {
+        showPopup('Waiting for organizers to start the round.');
         setScreen('s-waiting');
         return;
       }
@@ -734,6 +769,7 @@ export default function BugHuntApp({ initialServerNow }) {
 
     try {
       const receipt = await teamApi.submit(token, payload);
+      if (sessionRef.current !== token) return;
       try {
         localStorage.setItem(
           PENDING_SUB_KEY,
@@ -761,41 +797,51 @@ export default function BugHuntApp({ initialServerNow }) {
   const lockedLangName = team?.language
     ? LANGUAGE_MAP[team.language]?.name || team.language
     : null;
+  const hasUnreadAnnouncement = Boolean(
+    announcement && announcement.id !== readAnnouncementId
+  );
 
   return (
-    <>
-      <SpaceBackdrop isGame={screen !== 's-login'} />
+    <div className="signal-app" data-palette={palette}
+      data-drift-rescue={screen === 's-arena' && roundState?.roundNo === 2}>
+      {screen !== 's-login' && screen !== 's-waiting' && <SpaceBackdrop isGame />}
       <ConfettiBurst burstKey={burstKey} />
-      <GlassShatterTransition active={shatterState.active} roundNo={shatterState.roundNo} />
 
-      <div className="page">
+      <div key={introKey} className="signal-intro" aria-hidden="true">
+        <div className="signal-intro-inner">
+          <strong className="signal-intro-mark">✳</strong>
+          <strong className="signal-intro-title">Bug Hunt</strong>
+          <small>Acquiring courier signal</small>
+          <span className="signal-intro-line" />
+        </div>
+      </div>
+      <div className="page signal-page">
         <TopBar
           activeScreen={screen}
           onSelectTab={handleSelectTab}
           teamName={team?.name}
           lockedLangName={lockedLangName}
+          onSignOut={handleLogout}
+          signingOut={loggingOut}
+          showArena={['running', 'paused'].includes(roundState?.status)}
+          announcement={announcement}
+          hasUnreadAnnouncement={hasUnreadAnnouncement}
+          onMarkAnnouncementRead={markAnnouncementRead}
         />
 
         <main>
           <AnimatePresence mode="wait">
-            {screen === 's-login' && (
-              <LoginScreen
-                key="s-login"
-                onTeamLogin={handleTeamLogin}
-              />
-            )}
-
-            {screen === 's-waiting' && (
-              <WaitingRoomScreen
-                key="s-waiting"
+            {(screen === 's-login' || screen === 's-waiting') && (
+              <SignalCheckIn
+                key="check-in"
                 team={team}
-                selectedRound={selectedRound}
-                roundState={roundState}
+                restoring={restoring}
+                round={roundState}
                 roundError={roundError}
-                remainingSeconds={remaining}
+                remaining={remaining}
+                onLogin={handleTeamLogin}
                 onLockLanguage={handleLockLanguage}
-                onSelectRound={handleSelectRound}
-                onOpenLeaderboard={() => handleSelectTab('s-board')}
+                onEnterArena={() => setScreen('s-arena')}
               />
             )}
 
@@ -823,6 +869,9 @@ export default function BugHuntApp({ initialServerNow }) {
                 cooldownSeconds={cooldownSeconds}
                 draftStatus={draftStatus}
                 notice={notice}
+                announcement={announcement}
+                hasUnreadAnnouncement={hasUnreadAnnouncement}
+                onMarkAnnouncementRead={markAnnouncementRead}
                 onSelectRoom={(ri, qi = 0) => {
                   setRoomIndex(ri);
                   setQIdx(qi);
@@ -847,6 +896,16 @@ export default function BugHuntApp({ initialServerNow }) {
             )}
           </AnimatePresence>
         </main>
+        <footer className="signal-footer">
+          <span className="signal-eyebrow" style={{ margin: 0 }}>Bug Hunt · Protocol Zero-G</span>
+          <button
+            type="button"
+            className="signal-quiet"
+            onClick={() => setIntroKey((k) => k + 1)}
+          >
+            Replay intro
+          </button>
+        </footer>
       </div>
 
       <AnimatePresence>
@@ -865,6 +924,6 @@ export default function BugHuntApp({ initialServerNow }) {
           </motion.div>
         )}
       </AnimatePresence>
-    </>
+    </div>
   );
 }

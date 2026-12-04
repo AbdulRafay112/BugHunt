@@ -8,7 +8,6 @@ export default function LeaderboardScreen({ rows, teamId, teamName, roundNo, rem
     <motion.section
       className="screen"
       id="s-board"
-      role="tabpanel"
       aria-labelledby="t-board"
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
