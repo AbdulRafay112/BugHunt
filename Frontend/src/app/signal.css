@@ -111,13 +111,39 @@
   mask-image: radial-gradient(ellipse at 56% 51%, black 25%, #000c 62%, transparent 77%);
   pointer-events: none;
 }
-.signal-art div {
+.signal-art-backdrop {
   position: absolute;
   inset: 0;
   background: url('/assets/signal-eclipse.png') center / cover no-repeat;
-  filter: hue-rotate(var(--signal-hue)) saturate(1.16);
-  opacity: .83;
+  filter: hue-rotate(var(--signal-hue)) saturate(1.06) contrast(1.06);
+  opacity: .74;
+  transform: scale(1.035);
+  transition: opacity .8s, filter .8s, transform 1s;
   animation: signal-orbit 22s ease-in-out infinite alternate;
+}
+[data-check-in-step="1"] .signal-art-backdrop {
+  opacity: .86;
+  filter: hue-rotate(var(--signal-hue)) saturate(1.18) contrast(1.07);
+}
+[data-check-in-step="2"] .signal-art-backdrop {
+  opacity: 1;
+  filter: hue-rotate(var(--signal-hue)) saturate(1.36) contrast(1.08);
+}
+[data-launch="true"] .signal-art-backdrop {
+  transform: scale(1.11);
+  filter: hue-rotate(var(--signal-hue)) saturate(1.4) brightness(1.18);
+}
+[data-launch="true"] .signal-console {
+  border-color: var(--signal-accent);
+}
+.signal-orbit-canvas {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: .68;
+  mix-blend-mode: screen;
 }
 .signal-art::after {
   content: '';
@@ -254,7 +280,24 @@
 .signal-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--signal-accent); }
 .signal-lang-mark { text-align: center; padding: 6px 0; border-radius: 5px; background: var(--signal-lift); color: var(--signal-accent); font: 12px var(--signal-mono); }
 .signal-error { color: #ffc0bd; margin: 8px 0; font-size: 14px; }
-.signal-chip { display: inline-block; margin: 0 0 12px; background: var(--signal-lift); color: var(--signal-accent); padding: 5px 8px; border-radius: 6px; }
+.signal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  background: var(--signal-lift);
+  border: 1px solid var(--signal-edge);
+  color: var(--signal-accent);
+  padding: 6px 10px;
+  border-radius: 999px;
+}
+.signal-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--signal-accent);
+  box-shadow: 0 0 12px var(--signal-accent);
+}
 .signal-bay {
   position: relative;
   isolation: isolate;
@@ -262,14 +305,32 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  min-height: 83px;
-  padding: 14px;
+  min-height: 120px;
+  padding: 16px;
   overflow: hidden;
   color: var(--signal-accent);
   border: 1px solid var(--signal-edge);
-  border-radius: 8px;
-  background: repeating-linear-gradient(0deg, transparent 0 6px, #08050e55 7px 8px),
-    linear-gradient(105deg, var(--signal-lift), var(--signal-ink));
+  border-radius: 12px;
+  background: radial-gradient(ellipse at center, var(--signal-lift), var(--signal-ink) 72%);
+}
+.signal-bay::before,
+.signal-bay::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -36% 11%;
+  border: 1px solid color-mix(in srgb, var(--signal-accent) 36%, transparent);
+  border-radius: 50%;
+  transform: rotate(-16deg) scaleY(.48);
+}
+.signal-bay::after {
+  inset: -45% 2%;
+  border-style: dashed;
+  transform: rotate(13deg) scaleY(.52);
+  animation: signal-bay-arrival 1.6s ease-out both;
+}
+@keyframes signal-bay-arrival {
+  from { opacity: 0; transform: rotate(-32deg) scale(.65, .22); }
 }
 .signal-bay-beacon {
   font-size: 24px;
@@ -311,19 +372,85 @@
 .signal-telemetry dd { margin: 0; text-align: right; color: var(--signal-text); overflow-wrap: anywhere; min-width: 0; }
 .signal-intro {
   position: fixed;
-  z-index: 20;
+  z-index: 50;
   inset: 0;
   display: grid;
   place-items: center;
+  overflow: hidden;
+  isolation: isolate;
   pointer-events: none;
-  background: radial-gradient(ellipse, var(--signal-surface), var(--signal-ink) 72%);
+  background: radial-gradient(ellipse at center, var(--signal-surface), var(--signal-ink) 64%);
   color: var(--signal-accent);
-  animation: signal-acquired 1.15s ease forwards;
+  animation: signal-acquired 1.66s ease forwards;
 }
-.signal-intro span { text-align: center; font: 700 clamp(26px, 5vw, 48px) var(--signal-title); }
-.signal-intro i { display: block; height: 2px; margin-top: 12px; background: currentColor; transform-origin: left; animation: signal-scan .72s ease both; }
+.signal-intro::before,
+.signal-intro::after {
+  content: '';
+  position: absolute;
+  width: min(440px, 72vw);
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--signal-accent) 42%, transparent);
+  border-radius: 50%;
+  z-index: -1;
+  animation: signal-ping 1.65s ease-out both;
+}
+.signal-intro::after { animation-delay: .21s; }
+.signal-intro-inner {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  min-width: min(70vw, 390px);
+}
+.signal-intro-inner::before {
+  content: '';
+  position: absolute;
+  inset: -100% -45%;
+  z-index: -1;
+  background: conic-gradient(from 23deg, transparent 78%, color-mix(in srgb, var(--signal-accent) 26%, transparent) 97%, transparent);
+  mask-image: radial-gradient(ellipse, #000, transparent 70%);
+  animation: signal-radar-turn 1.6s cubic-bezier(.2, .55, .3, 1) both;
+}
+.signal-intro-mark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  color: var(--signal-accent);
+  border: 1px solid var(--signal-edge);
+  border-radius: 12px;
+  font: 26px var(--signal-mono);
+  animation: signal-intro-mark .74s cubic-bezier(.22, .74, .32, 1) both;
+}
+.signal-intro-title {
+  text-align: center;
+  font: 700 clamp(34px, 7vw, 70px)/.95 var(--signal-title);
+  letter-spacing: -.065em;
+  color: var(--signal-text);
+  animation: signal-intro-mark .65s .15s ease both;
+}
+.signal-intro-inner small {
+  font: 500 11px var(--signal-mono);
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--signal-accent);
+  animation: signal-intro-trace .6s .36s both;
+}
+.signal-intro-line {
+  display: block;
+  width: clamp(150px, 25vw, 340px);
+  height: 1px;
+  background: var(--signal-accent);
+  box-shadow: 0 0 13px var(--signal-accent);
+  transform-origin: left;
+  animation: signal-scan 1.1s cubic-bezier(.18, .58, .45, .99) both;
+}
+@keyframes signal-ping { from { opacity: 0; transform: scale(.55); } 26% { opacity: 1; } to { opacity: 0; transform: scale(1.46); } }
+@keyframes signal-radar-turn { from { transform: rotate(-110deg); } to { transform: rotate(180deg); } }
+@keyframes signal-intro-mark { from { opacity: 0; transform: translateY(12px) scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes signal-intro-trace { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0); } }
 @keyframes signal-scan { from { transform: scaleX(0); } }
-@keyframes signal-acquired { 0%, 65% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+@keyframes signal-acquired { 0%, 78% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
 @media (max-width: 900px) {
   .signal-check-in { gap: 24px; }
   .signal-transmission { min-height: 390px; }
@@ -444,4 +571,379 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .signal-app .stars::before, .signal-app .stars::after { animation: none; }
+}
+
+/* Team / Staff login slide switch */
+.signal-mode-switch-wrap {
+  margin-bottom: 22px;
+}
+
+.signal-mode-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--signal-ink);
+  border: 1px solid var(--signal-edge);
+  gap: 4px;
+}
+
+.signal-mode-btn {
+  position: relative;
+  z-index: 1;
+  min-height: 38px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--signal-muted);
+  font: 600 13px var(--signal-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.18s ease;
+}
+
+.signal-mode-btn.active {
+  color: var(--signal-ink);
+}
+
+.signal-mode-btn span {
+  position: relative;
+  z-index: 2;
+}
+
+.signal-mode-thumb {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 8px;
+  background: var(--signal-accent);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--signal-accent) 35%, transparent);
+}
+
+.signal-staff-note {
+  margin: 14px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--signal-muted);
+}
+
+/* Notification Bell & Mission Broadcast Popover */
+.signal-bell-wrap {
+  position: relative;
+}
+
+.signal-bell-btn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--signal-edge);
+  border-radius: 7px;
+  background: var(--signal-ink);
+  color: var(--signal-text);
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.signal-bell-btn:hover {
+  background: var(--signal-lift);
+  color: var(--signal-accent);
+}
+
+.signal-bell-btn.unread {
+  border-color: var(--signal-accent);
+  color: var(--signal-accent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--signal-accent) 30%, transparent);
+}
+
+.signal-bell-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff7a9a;
+  box-shadow: 0 0 8px #ff7a9a;
+  animation: signal-bell-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes signal-bell-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.25); opacity: 0.7; }
+}
+
+.signal-bell-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 40;
+  width: min(360px, calc(100vw - 32px));
+  padding: 15px;
+  border-radius: 13px;
+  background: linear-gradient(155deg, var(--signal-surface), var(--signal-ink));
+  border: 1px solid var(--signal-accent);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65);
+  display: grid;
+  gap: 10px;
+}
+
+.signal-bell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 11px var(--signal-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--signal-accent);
+}
+
+.signal-bell-status {
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+}
+
+.signal-bell-status.new {
+  background: rgba(255, 122, 154, 0.2);
+  color: #ffc8d6;
+  border: 1px solid rgba(255, 122, 154, 0.45);
+}
+
+.signal-bell-status.read {
+  background: rgba(124, 240, 181, 0.14);
+  color: #7cf0b5;
+  border: 1px solid rgba(124, 240, 181, 0.35);
+}
+
+.signal-bell-msg {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--signal-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.signal-bell-empty {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--signal-muted);
+}
+
+.signal-bell-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--signal-edge);
+}
+
+.signal-bell-time {
+  font: 500 11px var(--signal-mono);
+  color: var(--signal-muted);
+}
+
+.signal-bell-read-btn {
+  border: 1px solid var(--signal-accent);
+  background: var(--signal-lift);
+  color: var(--signal-accent);
+  border-radius: 7px;
+  padding: 6px 11px;
+  font: 600 12px var(--signal-mono);
+  cursor: pointer;
+}
+
+.signal-bell-read-btn:hover {
+  background: var(--signal-accent);
+  color: var(--signal-ink);
+}
+
+.signal-bell-read-tag {
+  font: 600 11.5px var(--signal-mono);
+  color: #7cf0b5;
+}
+
+/* Inline Arena Unread Broadcast Banner */
+.arena-announcement-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 15px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: linear-gradient(120deg, var(--signal-lift), var(--signal-surface));
+  border: 1px solid var(--signal-accent);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.32);
+}
+
+.arena-announcement-body {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.arena-announcement-badge {
+  font: 700 11px var(--signal-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--signal-accent);
+  color: var(--signal-ink);
+}
+
+/* Dedicated Intermission Break Card & Footer from aoun_html.zip */
+.signal-break-card {
+  max-width: 640px;
+  margin: 34px auto;
+  text-align: center;
+  background:
+    linear-gradient(color-mix(in srgb, var(--signal-surface) 92%, transparent), color-mix(in srgb, var(--signal-ink) 95%, transparent)),
+    url('/assets/signal-eclipse.png') center / cover;
+  border: 1px solid var(--signal-edge);
+  border-radius: 17px;
+  padding: clamp(24px, 6vw, 60px);
+  box-shadow: 0 22px 70px #05030c77;
+}
+.signal-break-card h2 {
+  font: 700 clamp(34px, 5vw, 60px)/.98 var(--signal-title);
+  letter-spacing: -.06em;
+  margin: 0 0 12px;
+}
+.signal-break-clock {
+  position: relative;
+  overflow: hidden;
+  display: inline-block;
+  min-width: 170px;
+  margin: 8px auto 18px;
+  padding: 13px 22px;
+  border-radius: 11px;
+  background: var(--signal-ink);
+  border: 1px solid var(--signal-edge);
+  color: var(--signal-accent);
+  font: 600 clamp(24px, 3.4vw, 38px) var(--signal-mono);
+}
+.signal-break-clock small {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--signal-muted);
+}
+.signal-break-clock::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 25%, color-mix(in srgb, var(--signal-accent) 20%, transparent) 50%, transparent 73%);
+  animation: signal-break-sweep 3.8s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes signal-break-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.signal-footer {
+  border-top: 1px solid var(--signal-edge);
+  min-height: 58px;
+  margin-top: 24px;
+  padding-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.signal-quiet {
+  color: var(--signal-muted);
+  background: transparent;
+  border: 0;
+  padding: 6px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.signal-quiet:hover {
+  color: var(--signal-accent);
+}
+
+/* Round 2 Courier Repair Track & Handoff */
+.repair-view-label {
+  color: var(--signal-muted);
+  font: 500 11px var(--signal-mono);
+  letter-spacing: .08em;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.repair-track {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 12px 0;
+}
+.repair-track span {
+  height: 5px;
+  border-radius: 5px;
+  background: var(--signal-edge);
+  transition: background .35s, box-shadow .35s;
+}
+.repair-track .lit {
+  background: var(--signal-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--signal-accent) 55%, transparent);
+}
+.courier-systems button[data-online="true"] {
+  background: var(--signal-lift);
+  border-color: var(--signal-accent);
+}
+.system-flash {
+  animation: system-flash .85s ease-out;
+}
+@keyframes system-flash {
+  25% { box-shadow: 0 0 22px color-mix(in srgb, var(--signal-accent) 60%, transparent); border-color: var(--signal-accent); }
+}
+.repair-handoff {
+  margin: 10px 0 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--signal-accent);
+  border-radius: 8px;
+  background: var(--signal-lift);
+  color: var(--signal-text);
+  font-size: 13px;
+  overflow: hidden;
+}
+.repair-handoff::after {
+  content: '';
+  display: block;
+  height: 2px;
+  margin-top: 8px;
+  transform-origin: left;
+  background: var(--signal-accent);
+  animation: handoff-progress 2.1s linear both;
+}
+@keyframes handoff-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.arena-announcement-text {
+  font-size: 0.94rem;
+  line-height: 1.45;
+  color: var(--signal-text);
+  white-space: pre-wrap;
+  word-break: break-word;
 }

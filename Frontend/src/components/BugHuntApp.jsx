@@ -19,6 +19,7 @@ const SESSION_KEY = 'bughunt.session.v2';
 const PENDING_SUB_KEY = 'bughunt.pendingSubmission.v2';
 const LOCAL_DRAFTS_KEY = 'bughunt.localDrafts.v2';
 const PALETTE_KEY = 'bughunt.palette';
+const READ_ANNOUNCEMENT_KEY = 'bughunt.readAnnouncementId';
 const palettes = [
   ['purple', 'Deep Violet'], ['teal', 'Aurora Teal'], ['gold', 'Solar Amber'], ['ice', 'Ice Blue'],
 ];
@@ -36,7 +37,7 @@ export default function BugHuntApp({ initialServerNow }) {
   const [team, setTeam] = useState(null);
   const [restoring, setRestoring] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [palette, setPalette] = useState('purple');
+  const palette = 'ice';
   const sessionRef = useRef(null);
 
   const [roundState, setRoundState] = useState(null);
@@ -77,11 +78,15 @@ export default function BugHuntApp({ initialServerNow }) {
   const [burstKey, setBurstKey] = useState(0);
 
   const [popup, setPopup] = useState(null);
+  const [introKey, setIntroKey] = useState(0);
+  const [announcement, setAnnouncement] = useState(null);
+  const [readAnnouncementId, setReadAnnouncementId] = useState(null);
   const popupTimerRef = useRef(null);
   const draftSaveTimerRef = useRef(null);
   const verdictPollTimerRef = useRef(null);
   const prevRoundKeyRef = useRef(null);
   const prevClearedRoomsRef = useRef(new Set());
+  const prevAnnouncementIdRef = useRef(undefined);
 
   const rooms = useMemo(() => buildRoomsFromChallenges(challenges), [challenges]);
   const curRoom = rooms[roomIndex] || null;
@@ -112,9 +117,11 @@ export default function BugHuntApp({ initialServerNow }) {
       setActiveVerdict(null);
       setRecentVerdicts([]);
       setCodeValue('');
+      setAnnouncement(null);
       setScreen('s-login');
       prevRoundKeyRef.current = null;
       prevClearedRoomsRef.current = new Set();
+      prevAnnouncementIdRef.current = undefined;
       if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
       try {
@@ -213,10 +220,18 @@ export default function BugHuntApp({ initialServerNow }) {
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(PALETTE_KEY);
-      if (palettes.some(([value]) => value === saved)) setPalette(saved);
+      const savedReadId = localStorage.getItem(READ_ANNOUNCEMENT_KEY);
+      if (savedReadId !== null && /^\d+$/.test(savedReadId)) setReadAnnouncementId(Number(savedReadId));
     } catch {}
   }, []);
+
+  const markAnnouncementRead = useCallback(() => {
+    if (!announcement?.id) return;
+    setReadAnnouncementId(announcement.id);
+    try {
+      localStorage.setItem(READ_ANNOUNCEMENT_KEY, String(announcement.id));
+    } catch {}
+  }, [announcement]);
 
   const fetchSummary = useCallback(
     async (tok) => {
@@ -348,6 +363,56 @@ export default function BugHuntApp({ initialServerNow }) {
     }, 5000);
     return () => clearInterval(id);
   }, [screen, token, fetchLeaderboard]);
+
+  // Poll GET /announcements/latest every 5s in waiting room and arena
+  const fetchAnnouncement = useCallback(
+    async (tok) => {
+      if (!tok) return;
+      try {
+        const data = await teamApi.latestAnnouncement(tok);
+        if (sessionRef.current !== tok) return;
+        if (!data) {
+          setAnnouncement(null);
+          prevAnnouncementIdRef.current = null;
+          return;
+        }
+        setAnnouncement(data);
+        if (
+          prevAnnouncementIdRef.current !== undefined &&
+          prevAnnouncementIdRef.current !== data.id
+        ) {
+          showPopup('New organizer announcement received — check the notification bell.', 'info');
+        }
+        prevAnnouncementIdRef.current = data.id;
+      } catch (err) {
+        await handleTeamApiError(err, tok);
+      }
+    },
+    [handleTeamApiError, showPopup]
+  );
+
+  useEffect(() => {
+    if (!token) return;
+    fetchAnnouncement(token);
+
+    const intervalId = setInterval(() => {
+      if (!document.hidden) fetchAnnouncement(token);
+    }, 5000);
+
+    const onVisible = () => {
+      if (!document.hidden) fetchAnnouncement(token);
+    };
+    const onFocus = () => fetchAnnouncement(token);
+
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [token, fetchAnnouncement]);
 
   // 1-second local countdown timer synced to serverTime
   useEffect(() => {
@@ -732,6 +797,9 @@ export default function BugHuntApp({ initialServerNow }) {
   const lockedLangName = team?.language
     ? LANGUAGE_MAP[team.language]?.name || team.language
     : null;
+  const hasUnreadAnnouncement = Boolean(
+    announcement && announcement.id !== readAnnouncementId
+  );
 
   return (
     <div className="signal-app" data-palette={palette}
@@ -739,7 +807,14 @@ export default function BugHuntApp({ initialServerNow }) {
       {screen !== 's-login' && screen !== 's-waiting' && <SpaceBackdrop isGame />}
       <ConfettiBurst burstKey={burstKey} />
 
-      <div className="signal-intro" aria-hidden="true"><span>Signal found<i /></span></div>
+      <div key={introKey} className="signal-intro" aria-hidden="true">
+        <div className="signal-intro-inner">
+          <strong className="signal-intro-mark">✳</strong>
+          <strong className="signal-intro-title">Bug Hunt</strong>
+          <small>Acquiring courier signal</small>
+          <span className="signal-intro-line" />
+        </div>
+      </div>
       <div className="page signal-page">
         <TopBar
           activeScreen={screen}
@@ -749,12 +824,9 @@ export default function BugHuntApp({ initialServerNow }) {
           onSignOut={handleLogout}
           signingOut={loggingOut}
           showArena={['running', 'paused'].includes(roundState?.status)}
-          palette={palette}
-          palettes={palettes}
-          onPalette={value => {
-            setPalette(value);
-            try { localStorage.setItem(PALETTE_KEY, value); } catch {}
-          }}
+          announcement={announcement}
+          hasUnreadAnnouncement={hasUnreadAnnouncement}
+          onMarkAnnouncementRead={markAnnouncementRead}
         />
 
         <main>
@@ -797,6 +869,9 @@ export default function BugHuntApp({ initialServerNow }) {
                 cooldownSeconds={cooldownSeconds}
                 draftStatus={draftStatus}
                 notice={notice}
+                announcement={announcement}
+                hasUnreadAnnouncement={hasUnreadAnnouncement}
+                onMarkAnnouncementRead={markAnnouncementRead}
                 onSelectRoom={(ri, qi = 0) => {
                   setRoomIndex(ri);
                   setQIdx(qi);
@@ -821,6 +896,16 @@ export default function BugHuntApp({ initialServerNow }) {
             )}
           </AnimatePresence>
         </main>
+        <footer className="signal-footer">
+          <span className="signal-eyebrow" style={{ margin: 0 }}>Bug Hunt · Protocol Zero-G</span>
+          <button
+            type="button"
+            className="signal-quiet"
+            onClick={() => setIntroKey((k) => k + 1)}
+          >
+            Replay intro
+          </button>
+        </footer>
       </div>
 
       <AnimatePresence>

@@ -85,3 +85,57 @@ export const fmtRepairTime = (seconds) => {
   const s = total % 60;
   return [h, m, s].map((n) => String(n).padStart(2, '0')).join(':');
 };
+
+export function buildRound1Levels(rooms = []) {
+  // Empty question-bank placeholders: 3 levels × 5 slots, ready for content later.
+  return [
+    { level: 1, title: 'Level 1 · Foundation Diagnostics', items: Array.from({ length: 5 }, (_, i) => ({ placeholder: true, slot: i + 1 })) },
+    { level: 2, title: 'Level 2 · System Anomalies', items: Array.from({ length: 5 }, (_, i) => ({ placeholder: true, slot: i + 1 })) },
+    { level: 3, title: 'Level 3 · Core Faults', items: Array.from({ length: 5 }, (_, i) => ({ placeholder: true, slot: i + 1 })) },
+  ];
+
+
+  const diffBucket = { easy: 0, medium: 1, hard: 2 };
+  const byDifficulty = [[], [], []];
+  let allMapped = true;
+  for (const item of flat) {
+    const key = String(item.challenge?.difficulty || '').toLowerCase();
+    if (key in diffBucket) {
+      byDifficulty[diffBucket[key]].push(item);
+    } else {
+      allMapped = false;
+    }
+  }
+
+  const nonEmptyDiffLevels = byDifficulty.filter((list) => list.length > 0).length;
+  const buckets =
+    allMapped && nonEmptyDiffLevels >= 2
+      ? byDifficulty
+      : (() => {
+          const out = [[], [], []];
+          if (flat.length === 5) {
+            out[0] = flat.slice(0, 2);
+            out[1] = flat.slice(2, 4);
+            out[2] = flat.slice(4, 5);
+          } else {
+            const per = Math.max(1, Math.ceil(flat.length / 3));
+            out[0] = flat.slice(0, per);
+            out[1] = flat.slice(per, per * 2);
+            out[2] = flat.slice(per * 2);
+          }
+          return out;
+        })();
+
+  const levelMeta = [
+    { level: 1, title: 'Level 1 · Foundation Diagnostics' },
+    { level: 2, title: 'Level 2 · System Anomalies' },
+    { level: 3, title: 'Level 3 · Core Faults' },
+  ];
+
+  return levelMeta
+    .map((meta, idx) => ({
+      ...meta,
+      items: buckets[idx] || [],
+    }))
+    .filter((lvl) => lvl.items.length > 0);
+}

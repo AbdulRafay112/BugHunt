@@ -1,4 +1,4 @@
-import { notFound } from 'next/navigation';
+import AdminControlRoom from '@/components/AdminControlRoom';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,5 +7,5 @@ export const metadata = {
 };
 
 export default function AdminPage() {
-  notFound();
+  return <AdminControlRoom />;
 }

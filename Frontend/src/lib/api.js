@@ -98,4 +98,49 @@ export const teamApi = {
   leaderboard: (token) => apiRequest('/leaderboard', { token }),
   publicLeaderboard: () => apiRequest('/public/leaderboard'),
   publicProgress: () => apiRequest('/public/progress'),
+  latestAnnouncement: (token) => apiRequest('/announcements/latest', { token }),
+};
+
+// Organizer/admin API. Uses same-origin /api proxy and the server-managed HTTP-only cookie.
+async function adminRequest(path, { method = 'GET', body } = {}) {
+  const headers = { Accept: 'application/json', 'X-BugHunt-Admin': '1' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${getApiBase()}${path}`, {
+    method, headers, credentials: 'include', cache: 'no-store',
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const raw = await res.text();
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
+  if (!res.ok) {
+    const errObj = data && typeof data === 'object' ? data.error : null;
+    throw new ApiError(errObj?.message || data?.message || `Request failed (${res.status})`, {
+      status: res.status, code: errObj?.code || null,
+      retryAfterSeconds: errObj?.retryAfterSeconds ?? null, data,
+    });
+  }
+  return data;
+}
+
+export const adminApi = {
+  me: () => adminRequest('/admin/me'),
+  login: (username, password) => adminRequest('/admin/login', { method: 'POST', body: { username, password } }),
+  logout: () => adminRequest('/admin/logout', { method: 'POST', body: {} }),
+  overview: () => adminRequest('/admin/overview'),
+  currentRound: () => adminRequest('/admin/rounds/current'),
+  roundAction: (roundNo, action, body) => adminRequest(
+    action === 'extend' ? `/admin/rounds/${roundNo}/extend` : `/admin/rounds/${roundNo}/${action}`,
+    { method: 'POST', body: body || {} }
+  ),
+  teams: () => adminRequest('/admin/teams'),
+  releaseSession: (teamId, sessionId, reason) => adminRequest(`/admin/teams/${teamId}/release-session`, {
+    method: 'POST', body: { sessionId, reason },
+  }),
+  replaceCode: (teamId, expectedVersion, reason) => adminRequest(`/admin/teams/${teamId}/replace-code`, {
+    method: 'POST', body: { expectedVersion, reason },
+  }),
+  judgeErrors: () => adminRequest('/admin/judge-errors'),
+  activity: () => adminRequest('/admin/activity'),
+  sendAnnouncement: (message) => adminRequest('/admin/announcements', { method: 'POST', body: { message } }),
 };
