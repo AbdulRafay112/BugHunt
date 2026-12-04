@@ -234,7 +234,9 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   assert.equal((await request('/admin/teams', 'GET', null, first.token)).status, 401);
   assert.equal((await request(path, 'POST', change, first.token)).status, 401);
   const teams = (await request('/admin/teams', 'GET', null, roundAdminKey)).body;
-  assert.deepEqual(teams[0], { id: first.team.id, name: 'Nova Squad', language: 'python', codeVersion: 1 });
+  assert.deepEqual(teams[0], { id: first.team.id, name: 'Nova Squad', language: 'python', codeVersion: 1,
+    sessionId: teams[0].sessionId, sessionExpiresAt: teams[0].sessionExpiresAt });
+  assert.ok(teams[0].sessionId && teams[0].sessionExpiresAt);
 
   const replacements = await Promise.all([
     request(path, 'POST', change, roundAdminKey),
@@ -255,6 +257,75 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   assert.equal((await game.standings())[0].totalPoints, 10);
   const audits = (await pool.query('SELECT team_id, code_version, reason FROM bughunt_team_code_change')).rows;
   assert.deepEqual(audits, [{ team_id: first.team.id, code_version: 2, reason: change.reason }]);
+});
+
+test('organizer sessions protect event controls and attribute recovery and announcements', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await prepareRounds(pool);
+  await pool.query('INSERT INTO bughunt_round (id) VALUES (1)');
+  await pool.query('INSERT INTO bughunt_challenge (id, position, content) VALUES (12,1,$1)', [{ title: 'Example' }]);
+  const game = await createPostgresGame(pool);
+  const username = 'event-lead';
+  const password = 'unique-organizer-test-password';
+  await pool.query('INSERT INTO bughunt_organizer VALUES ($1,$2)', [username, await hashCode(password)]);
+  const api = await listen(createServer(createApp({ game, secureOrganizerCookie: true })), t);
+  async function request(path, { body, cookie, method = body ? 'POST' : 'GET', headers = {} } = {}) {
+    const response = await fetch(api + '/api' + path, {
+      method, headers: {
+        ...(body && { 'Content-Type': 'application/json' }),
+        ...(cookie && { Cookie: cookie }), ...headers,
+      }, body: body && JSON.stringify(body),
+    });
+    return { status: response.status, cookie: response.headers.get('Set-Cookie'),
+      cache: response.headers.get('Cache-Control'), body: response.status === 204 ? null : await response.json() };
+  }
+  const browser = { 'X-BugHunt-Admin': '1' };
+  assert.equal((await request('/admin/overview')).status, 401);
+  assert.equal((await request('/admin/login', { body: { username, password } })).status, 403);
+  assert.equal((await request('/admin/login',
+    { body: { username, password }, headers: { ...browser, Origin: 'https://elsewhere.example' } })).status, 403);
+  assert.equal((await request('/admin/login',
+    { body: { username, password: 'wrong' }, headers: browser })).status, 401);
+  const login = await request('/admin/login', { body: { username, password }, headers: browser });
+  assert.deepEqual(login.body, { username });
+  assert.match(login.cookie, /Path=\/api\/admin;.*HttpOnly; Secure; SameSite=Strict/);
+  assert.equal(login.cache, 'no-store');
+  const cookie = login.cookie.split(';')[0];
+  const admin = (path, options) => request('/admin' + path, { cookie, headers: browser, ...options });
+  assert.equal((await admin('/me')).body.username, username);
+  const overview = (await admin('/overview')).body;
+  assert.equal(overview.questions['1'], 1);
+  assert.equal(overview.health.worker, 'offline');
+  assert.equal(overview.health.judge0, 'unknown');
+  await pool.query('INSERT INTO bughunt_worker_status VALUES (1, now(), true)');
+  assert.equal((await admin('/overview')).body.health.judge0, 'reachable');
+  assert.equal((await admin('/rounds/1/start', { method: 'POST' })).body.status, 'running');
+  assert.equal((await admin('/judge-errors')).body.length, 0);
+
+  const teamOptions = { body: { teamName: 'Nova Squad', accessCode: 'local-test-unique-code' } };
+  const first = (await request('/auth/login', teamOptions)).body;
+  const firstTeam = (await admin('/teams')).body[0];
+  const releasePath = '/teams/' + firstTeam.id + '/release-session';
+  const release = { body: { sessionId: firstTeam.sessionId, reason: 'Lost device' } };
+  assert.equal((await admin(releasePath, release)).status, 204);
+  assert.equal((await request('/me', { headers: { Authorization: 'Bearer ' + first.token } })).status, 401);
+  const second = await request('/auth/login', teamOptions);
+  assert.equal(second.status, 200);
+  assert.equal((await admin(releasePath, release)).status, 409);
+  const activeTeam = { Authorization: 'Bearer ' + second.body.token };
+  assert.equal((await request('/admin/overview', { headers: activeTeam })).status, 401);
+  assert.equal((await request('/announcements/latest')).status, 401);
+  assert.equal((await request('/announcements/latest', { headers: activeTeam })).body, null);
+  const announcement = await admin('/announcements', { body: { message: 'Judge service recovered.' } });
+  assert.equal(announcement.status, 201);
+  assert.deepEqual((await request('/announcements/latest', { headers: activeTeam })).body, announcement.body);
+  const activity = (await admin('/activity')).body;
+  assert.deepEqual(new Set(activity.map(item => item.action)), new Set(['start', 'session_release', 'announcement']));
+  assert.ok(activity.every(item => item.organizer === username));
+  const logout = await admin('/logout', { method: 'POST' });
+  assert.equal(logout.status, 204);
+  assert.match(logout.cookie, /bughunt_organizer=;/);
+  assert.equal((await admin('/me')).status, 401);
 });
 
 test('upgrades old sessions and allows one concurrent login per team', { skip: !database }, async t => {

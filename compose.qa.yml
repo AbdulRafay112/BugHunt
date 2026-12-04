@@ -28,6 +28,7 @@ services:
     build: ./Backend
     environment:
       NODE_ENV: production
+      ORGANIZER_COOKIE_INSECURE: "1"
       HOST: 0.0.0.0
       DATABASE_URL: postgres://qa:local-qa-postgres-only@postgres:5432/bughunt_qa
     depends_on:

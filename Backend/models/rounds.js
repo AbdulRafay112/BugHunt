@@ -36,7 +36,7 @@ async function roundState(client) {
 export function createRoundControls(pool, challenges) {
   return {
     currentRound: () => roundState(pool),
-    changeRound(roundNo, action, minutes, expectedEndsAt) {
+    changeRound(roundNo, action, minutes, expectedEndsAt, organizer) {
       return transaction(pool, async client => {
         await client.query('SELECT id FROM bughunt_round ORDER BY id FOR UPDATE');
         const state = await roundState(client);
@@ -78,8 +78,8 @@ export function createRoundControls(pool, challenges) {
         await client.query('UPDATE bughunt_round SET started_at = $2, ends_at = $3, paused_at = $4 WHERE id = $1',
           [roundNo, start, end, paused]);
         await client.query(`
-          INSERT INTO bughunt_round_action (round_id, action, performed_at, previous_ends_at, ends_at)
-          VALUES ($1, $2, $3, $4, $5)`, [roundNo, action, serverTime, endsAt, end]);
+          INSERT INTO bughunt_round_action (round_id, action, performed_at, previous_ends_at, ends_at, organizer)
+          VALUES ($1, $2, $3, $4, $5, $6)`, [roundNo, action, serverTime, endsAt, end, organizer]);
         return { state: await roundState(client) };
       });
     },

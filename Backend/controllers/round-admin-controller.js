@@ -14,7 +14,7 @@ export function createRoundAdminController(game) {
         typeof expectedEndsAt !== 'string' || !Number.isFinite(Date.parse(expectedEndsAt)))) {
       return error(res, 400, 'validation_error', 'Provide 1–60 minutes and the current endsAt timestamp.');
     }
-    const { conflict, state } = await game.changeRound(Number(roundNo), action, minutes, expectedEndsAt);
+    const { conflict, state } = await game.changeRound(Number(roundNo), action, minutes, expectedEndsAt, req.organizer);
     if (conflict) return error(res, 409, 'round_conflict', conflict);
     return res.json(state);
   };

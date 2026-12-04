@@ -1,5 +1,7 @@
 # Deploy Bug Hunt
 
+For named organizer accounts and the browser API, see the [admin panel setup](../ADMIN-FRONTEND.md). Provision accounts against the intended database. Serve the frontend over HTTPS with its server-side `ORGANIZER_ORIGIN` configured and keep `ORGANIZER_COOKIE_INSECURE` unset in production.
+
 This deployment runs one configured round with five questions shared by the imported teams. The frontend can poll the existing receipt route for verdicts. The API and worker share PostgreSQL. PostgreSQL stores the queue, so a saved receipt remains available across restarts. The worker talks to a separate Judge0 instance over a private network.
 
 ## Rehearse on a laptop first

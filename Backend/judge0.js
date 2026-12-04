@@ -21,6 +21,12 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token' }) {
     return response.json();
   }
 
+  async function reachable() {
+    const languages = await request('/languages', { signal: AbortSignal.timeout(2500) });
+    return Array.isArray(languages) && Object.values(languageIds).every(
+      id => languages.some(language => language.id === id));
+  }
+
   async function runTest(job, test, signal) {
     const { token } = await request('/submissions?base64_encoded=true&wait=false', {
       signal,
@@ -51,6 +57,7 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token' }) {
   }
 
   return {
+    reachable,
     async judge(job) {
       const signal = AbortSignal.timeout(job.language === 'java' ? MAX_JUDGE_DURATION_MS : 45000);
       let status = 'accepted';

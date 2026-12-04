@@ -1,14 +1,12 @@
 import { Router } from 'express';
 import { createArenaController } from '../controllers/arena-controller.js';
 import { createEditorController } from '../controllers/editor-controller.js';
-import { requireOrganizer } from '../controllers/organizer-auth.js';
-import { createRoundAdminController } from '../controllers/round-admin-controller.js';
 import { createSubmissionController } from '../controllers/submission-controller.js';
 import { createTeamController } from '../controllers/team-controller.js';
-import { createTeamRecoveryController } from '../controllers/team-recovery-controller.js';
 import { requireLanguage } from '../http.js';
+import { createAdminRouter } from './admin.js';
 
-export function createApiRouter(game, roundAdminKey) {
+export function createApiRouter(game, adminOptions) {
   const router = Router();
   const team = createTeamController(game);
   const arena = createArenaController(game);
@@ -20,14 +18,12 @@ export function createApiRouter(game, roundAdminKey) {
   router.get('/public/progress', arena.progress);
   router.post('/auth/login', team.login);
   router.post('/auth/logout', team.logout);
-  if (roundAdminKey && game.changeRound) {
-    const rounds = createRoundAdminController(game);
-    const recovery = createTeamRecoveryController(game);
-    router.use('/admin', requireOrganizer(roundAdminKey));
-    router.get('/admin/rounds/current', rounds);
-    router.post('/admin/rounds/:roundNo/:action', rounds);
-    router.get('/admin/teams', recovery.list);
-    router.post('/admin/teams/:teamId/replace-code', recovery.replaceCode);
+  if (game.organizerLogin) {
+    router.use('/admin', createAdminRouter(game, adminOptions));
+    router.get('/announcements/latest', team.authenticate, async (_req, res) => {
+      res.set('Cache-Control', 'no-store');
+      return res.json(await game.latestAnnouncement());
+    });
   }
 
   router.use(team.authenticate);

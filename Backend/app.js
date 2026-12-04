@@ -5,7 +5,8 @@ import { createMockGame } from './models/mock-game.js';
 import { createApiRouter } from './routes/api.js';
 
 export function createApp({ origins = [], now = Date.now, judgeDelayMs = 1200,
-  game = createMockGame({ now, judgeDelayMs }), trustProxy = false, limitLogin = false, roundAdminKey } = {}) {
+  game = createMockGame({ now, judgeDelayMs }), trustProxy = false, limitLogin = false,
+  roundAdminKey, secureOrganizerCookie = false } = {}) {
   const app = express();
   app.set('trust proxy', trustProxy);
 
@@ -22,7 +23,7 @@ export function createApp({ origins = [], now = Date.now, judgeDelayMs = 1200,
     }));
   }
 
-  app.use('/api', createApiRouter(game, roundAdminKey));
+  app.use('/api', createApiRouter(game, { roundAdminKey, secureOrganizerCookie }));
   app.use((_req, res) => error(res, 404, 'not_found', 'Route not found.'));
   app.use(handleError);
   return app;

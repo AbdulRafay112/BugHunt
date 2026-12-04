@@ -12,8 +12,28 @@ const judge = createJudge0({ url: JUDGE0_URL, authToken: JUDGE0_AUTH_TOKEN });
 const pool = createPool(DATABASE_URL);
 const queue = createJudgingQueue(pool);
 let stopping = false;
-process.on('SIGTERM', () => { stopping = true; });
-process.on('SIGINT', () => { stopping = true; });
+const shutdown = new AbortController();
+function stop() {
+  stopping = true;
+  shutdown.abort();
+}
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
+
+async function reportHealth() {
+  while (!stopping) {
+    const reachable = await judge.reachable().catch(() => false);
+    try {
+      await pool.query(`INSERT INTO bughunt_worker_status VALUES (1, clock_timestamp(), $1)
+        ON CONFLICT (id) DO UPDATE SET seen_at = EXCLUDED.seen_at, judge_reachable = EXCLUDED.judge_reachable`, [reachable]);
+    } catch (error) {
+      console.error('Worker status update failed', error.code ?? error.name);
+    }
+    await sleep(8000, undefined, { signal: shutdown.signal }).catch(error => {
+      if (error.name !== 'AbortError') throw error;
+    });
+  }
+}
 
 async function work() {
   while (!stopping) {
@@ -39,5 +59,5 @@ async function work() {
   }
 }
 
-await Promise.all(Array.from({ length: concurrency }, work));
+await Promise.all([reportHealth(), ...Array.from({ length: concurrency }, work)]);
 await pool.end();

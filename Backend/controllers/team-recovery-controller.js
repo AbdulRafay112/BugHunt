@@ -1,5 +1,8 @@
 import { error } from '../http.js';
 
+const validTeamId = value => /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 2147483647;
+const validReason = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 300;
+
 export function createTeamRecoveryController(game) {
   return {
     async list(_req, res) {
@@ -8,15 +11,27 @@ export function createTeamRecoveryController(game) {
     async replaceCode(req, res) {
       const { teamId } = req.params;
       const { expectedVersion, reason } = req.body ?? {};
-      if (!/^[1-9]\d{0,9}$/.test(teamId) || Number(teamId) > 2147483647 ||
+      if (!validTeamId(teamId) ||
           !Number.isInteger(expectedVersion) || expectedVersion < 1 || expectedVersion >= 2147483647 ||
-          typeof reason !== 'string' || !reason.trim() || reason.length > 300) {
+          !validReason(reason)) {
         return error(res, 400, 'validation_error', 'Provide a team ID, current code version, and a reason of up to 300 characters.');
       }
-      const result = await game.replaceAccessCode(Number(teamId), expectedVersion, reason.trim());
+      const result = await game.replaceAccessCode(Number(teamId), expectedVersion, reason.trim(), req.organizer);
       if (result.missing) return error(res, 404, 'not_found', 'Team not found.');
       if (result.conflict) return error(res, 409, 'code_conflict', 'The code has changed. Refresh the team before replacing it.');
       return res.json(result);
+    },
+    async releaseSession(req, res) {
+      const { teamId } = req.params;
+      const { sessionId, reason } = req.body ?? {};
+      if (!validTeamId(teamId) || !validReason(reason) ||
+          typeof sessionId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)) {
+        return error(res, 400, 'validation_error', 'Provide a valid team ID, session ID and reason.');
+      }
+      const result = await game.releaseTeamSession(Number(teamId), sessionId, reason.trim(), req.organizer);
+      if (result === 'missing') return error(res, 404, 'not_found', 'Team not found.');
+      if (result === 'conflict') return error(res, 409, 'session_conflict', 'The active session changed. Refresh the roster.');
+      return res.status(204).end();
     },
   };
 }

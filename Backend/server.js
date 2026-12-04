@@ -15,6 +15,7 @@ const game = pool ? await createPostgresGame(pool) : undefined;
 const trustProxy = process.env.TRUST_PROXY === '1' ? 1 : false;
 const server = createApp({
   origins, game, trustProxy, limitLogin: production, roundAdminKey: process.env.ROUND_ADMIN_KEY,
+  secureOrganizerCookie: production && process.env.ORGANIZER_COOKIE_INSECURE !== '1',
 }).listen(port, host, () => {
   console.log(`Bug Hunt ${pool ? 'PostgreSQL' : 'mock'} API listening at ${host}:${port}`);
 });

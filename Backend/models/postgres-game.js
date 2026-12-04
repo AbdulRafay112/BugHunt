@@ -5,6 +5,8 @@ import { transaction } from '../postgres.js';
 import { hashCode, tokenHash, verifyCode } from './credentials.js';
 import { createRoundControls, prepareRounds } from './rounds.js';
 import { createTeamRecovery, prepareTeamRecovery } from './team-recovery.js';
+import { createOrganizers, prepareOrganizers } from './organizers.js';
+import { createAdminOperations } from './admin-operations.js';
 
 const verdictColumns = `id, challenge_id AS "challengeId", status, passed_tests AS "passedTests",
   total_tests AS "totalTests", NULL AS message, points_awarded AS "pointsAwarded",
@@ -14,6 +16,7 @@ export async function createPostgresGame(pool) {
   await transaction(pool, async client => {
     await prepareRounds(client);
     await prepareTeamRecovery(client);
+    await prepareOrganizers(client);
     await client.query('SELECT pg_advisory_xact_lock(19701253)');
     const { rows: [migration] } = await client.query(
       "SELECT to_regclass('bughunt_one_session_per_team') IS NOT NULL AS applied");
@@ -47,7 +50,7 @@ export async function createPostgresGame(pool) {
         INSERT INTO bughunt_session (token_hash, team_id, expires_at)
         VALUES ($1, $2, now() + interval '12 hours')
         ON CONFLICT (team_id) DO UPDATE
-        SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
+        SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at, session_id = EXCLUDED.session_id
         WHERE bughunt_session.expires_at <= now()`, [tokenHash(token), team.id]);
       return rowCount ? { token, team: currentTeam } : { activeSession: true };
     });
@@ -148,6 +151,8 @@ export async function createPostgresGame(pool) {
   return {
     login, logout, teamForToken, selectLanguage, challenges, solvedChallenges, ...rounds, standings,
     ...createTeamRecovery(pool),
+    ...await createOrganizers(pool),
+    ...createAdminOperations(pool),
     ready: async () => { await pool.query('SELECT 1'); },
     findChallenge: id => challenges.find(challenge => String(challenge.id) === id),
     summary,

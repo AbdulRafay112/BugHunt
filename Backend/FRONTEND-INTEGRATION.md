@@ -1,5 +1,7 @@
 # Bug Hunt frontend integration guide
 
+For organizer sign-in, team recovery, and monitoring, see the [admin frontend handoff](ADMIN-FRONTEND.md).
+
 Connect the frontend to this flow first.
 
 ```text

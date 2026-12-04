@@ -15,10 +15,13 @@ export async function prepareTeamRecovery(client) {
 export function createTeamRecovery(pool) {
   return {
     async organizerTeams() {
-      const { rows } = await pool.query(`SELECT ${teamColumns} FROM bughunt_team ORDER BY lower(name), id`);
+      const { rows } = await pool.query(`
+        SELECT ${teamColumns}, s.session_id AS "sessionId", s.expires_at AS "sessionExpiresAt"
+        FROM bughunt_team LEFT JOIN bughunt_session s ON s.team_id = bughunt_team.id AND s.expires_at > now()
+        ORDER BY lower(name), id`);
       return rows;
     },
-    async replaceAccessCode(teamId, expectedVersion, reason) {
+    async replaceAccessCode(teamId, expectedVersion, reason, organizer) {
       const accessCode = randomBytes(18).toString('base64url');
       const codeHash = await hashCode(accessCode);
       return transaction(pool, async client => {
@@ -30,8 +33,9 @@ export function createTeamRecovery(pool) {
           return rowCount ? { conflict: true } : { missing: true };
         }
         await client.query('DELETE FROM bughunt_session WHERE team_id = $1', [teamId]);
-        await client.query('INSERT INTO bughunt_team_code_change (team_id, code_version, reason) VALUES ($1,$2,$3)',
-          [teamId, team.codeVersion, reason]);
+        await client.query(`
+          INSERT INTO bughunt_team_code_change (team_id, code_version, reason, organizer) VALUES ($1,$2,$3,$4)`,
+        [teamId, team.codeVersion, reason, organizer]);
         return { team, accessCode };
       });
     },
