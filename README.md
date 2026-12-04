@@ -1,4 +1,4 @@
-# Bug Hunt team login rehearsal
+# Bug Hunt QA rehearsal
 
 ## Run it after cloning
 
@@ -52,7 +52,48 @@ Same team and saved language
 
 PostgreSQL stores a hash of each team code. A team can have one active session. To test, sign in normally, then try the same credentials in a private window. The second sign-in should be rejected. Use **Sign out** in the first browser, then retry in the private window. The team keeps its language and progress. Closing a tab leaves the session active. Sessions expire after 12 hours, and an organizer can replace the team code to revoke a lost session.
 
-Stop the stack with `docker compose -f compose.qa.yml down`. The local database is kept so the lead can return to an existing team. Judge0 and the organizer panel are outside the login rehearsal. If port 8085 is already in use, set the QA_WEB_PORT environment variable to another port before starting the stack. If a service fails, run `docker compose -f compose.qa.yml logs seed api web`.
+## Local organizer credentials
+
+Use this example account only on your local QA stack:
+
+| Username | Password |
+| --- | --- |
+| `qa-organizer` | `BugHunt-QA-Organizer-Only` |
+
+The QA database seeds team accounts automatically. To create the organizer account, run this in PowerShell after the stack is ready:
+
+```powershell
+'BugHunt-QA-Organizer-Only' |
+  docker compose -f compose.qa.yml exec -T -e ORGANIZER_PASSWORD_FILE=/dev/stdin api node setup-organizer.js qa-organizer
+```
+
+The command prints `Organizer account saved. Previous sessions were revoked.` It stores a password hash in the local QA database. Running it again for the same username updates the password and signs out that organizer. Use individual organizer accounts with private passwords for shared environments. See the [admin frontend handoff](Backend/ADMIN-FRONTEND.md) for private account setup.
+
+### Test organizer sign-in
+
+The admin API is available on QA. The browser page at `/admin` currently returns 404 while the React admin screen is being connected. You can check sign-in, the session, and sign-out through the same frontend proxy in PowerShell:
+
+```powershell
+$qaOrigin = 'http://127.0.0.1:8085'
+$adminHeaders = @{ Origin = $qaOrigin; 'X-BugHunt-Admin' = '1' }
+$qaCredentials = @{
+  username = 'qa-organizer'
+  password = 'BugHunt-QA-Organizer-Only'
+} | ConvertTo-Json
+
+Invoke-RestMethod -Uri "$qaOrigin/api/admin/login" -Method Post `
+  -Headers $adminHeaders -ContentType 'application/json' -Body $qaCredentials `
+  -SessionVariable qaOrganizerSession
+Invoke-RestMethod -Uri "$qaOrigin/api/admin/me" -WebSession $qaOrganizerSession
+Invoke-RestMethod -Uri "$qaOrigin/api/admin/logout" -Method Post `
+  -Headers $adminHeaders -WebSession $qaOrganizerSession
+```
+
+Sign-in and the session check both return `{"username":"qa-organizer"}`. Sign-out returns `204 No Content`. A subsequent session check returns `401`. Match `$qaOrigin` to your local port if you changed `QA_WEB_PORT`.
+
+Use the [admin frontend handoff](Backend/ADMIN-FRONTEND.md) for round controls, team recovery, monitoring, activity, and announcements. The default QA stack has one placeholder Round 1 question and runs without a Judge0 worker. Leave the round scheduled if you are rehearsing the player waiting room.
+
+To stop the stack, run `docker compose -f compose.qa.yml down`. The local database is kept across restarts. If port 8085 is already in use, set `QA_WEB_PORT` before starting the stack. If a service fails, run `docker compose -f compose.qa.yml logs seed api web`.
 
 ## Planned event flow after the lobby
 
@@ -64,5 +105,5 @@ Main registration portal -> Bug Hunt team roster -> Sign in -> Pick language
 
 - **Round 1 direction.** A bank of 75 questions and 15 shuffled questions per team. Confirm how options, scoring and the difficulty mix work before building assignment and grading. Keep each team's assignment fixed after refresh so the questions and answers stay together.
 - **Round 2 direction.** Ship repairs are agreed. Start with two required repairs that fit 60 minutes. Add a third only if a timed playtest supports it. The existing Drift Rescue demo uses fictional tasks for visual testing.
-- **Round 2 code flow.** Fetch a room, edit or restore a draft, send code to `POST /api/submissions`, and receive a queued receipt such as `{"submissionId":42,"status":"queued"}`. Poll `GET /api/submissions/42`. A real `accepted` verdict repairs the room and updates progress. The login rehearsal stops at the lobby.
+- **Round 2 code flow.** Fetch a room, edit or restore a draft, send code to `POST /api/submissions`, and receive a queued receipt such as `{"submissionId":42,"status":"queued"}`. Poll `GET /api/submissions/42`. A real `accepted` verdict repairs the room and updates progress. A full Round 2 rehearsal requires its question set and a Judge0 worker.
 - **Event capacity.** Plan for at most 30 real teams. Use the QA roster only for rehearsals.
