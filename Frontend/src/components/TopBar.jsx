@@ -24,6 +24,7 @@ export default function TopBar({
   onSignOut,
   signingOut,
   showArena,
+  showWaiting,
   announcement,
   hasUnreadAnnouncement,
   onMarkAnnouncementRead,
@@ -54,7 +55,7 @@ export default function TopBar({
       <div className="signal-brand"><span aria-hidden="true">✳</span> Bug Hunt</div>
       {teamName && (
         <nav className="signal-nav" aria-label="Competition screens">
-          {tabs.filter(([id]) => id !== 's-arena' || showArena).map(([id, label]) => (
+          {tabs.filter(([id]) => (id !== 's-arena' || showArena) && (id !== 's-waiting' || showWaiting)).map(([id, label]) => (
             <button
               key={id}
               id={`t-${id.slice(2)}`}
@@ -62,7 +63,9 @@ export default function TopBar({
               aria-current={activeScreen === id ? 'page' : undefined}
               onClick={() => onSelectTab(id)}
             >
-              {label}
+              {activeScreen === id && <motion.span className="signal-nav-marker" layoutId="active-competition-screen"
+                transition={{ type: 'spring', stiffness: 420, damping: 36 }} aria-hidden="true" />}
+              <span className="signal-nav-label">{label}</span>
             </button>
           ))}
         </nav>

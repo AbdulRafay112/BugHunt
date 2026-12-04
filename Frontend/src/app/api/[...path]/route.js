@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 const DEFAULT_BACKEND_URL = 'http://192.168.0.110:3081/api';
 const adminReads = /^admin\/(?:me|rounds\/current|teams|activity|overview|judge-errors)$/;
-const adminWrites = /^admin\/(?:login|logout|announcements|rounds\/[12]\/(?:start|pause|resume|extend)|teams\/[1-9]\d*\/(?:replace-code|release-session))$/;
+const adminWrites = /^admin\/(?:login|logout|announcements|rounds\/[12]\/(?:start|pause|resume|extend|end)|rounds\/2\/extend-break|teams\/[1-9]\d*\/(?:replace-code|release-session))$/;
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 
 function organizerOrigin(request) {

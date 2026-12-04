@@ -11,7 +11,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest(path, { method = 'GET', body, token, signal } = {}) {
+export async function apiRequest(path, { method = 'GET', body, token, signal, keepalive } = {}) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -26,6 +26,7 @@ export async function apiRequest(path, { method = 'GET', body, token, signal } =
     body: body !== undefined ? JSON.stringify(body) : undefined,
     credentials: 'include',
     signal,
+    keepalive,
     cache: 'no-store',
   });
 
@@ -65,6 +66,8 @@ export const teamApi = {
   login: (teamName, accessCode) =>
     apiRequest('/auth/login', { method: 'POST', body: { teamName, accessCode } }),
   logout: (token) => apiRequest('/auth/logout', { method: 'POST', token }),
+  reportTabSwitch: (token, roundNo, eventId) =>
+    apiRequest('/auth/tab-switch', { method: 'POST', token, body: { roundNo, eventId }, keepalive: true }),
   me: (token) => apiRequest('/me', { token }),
   setLanguage: (token, language) =>
     apiRequest('/me/language', { method: 'PUT', body: { language }, token }),

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { createCourierScene } from '@/lib/courier-scene';
 
 const fallbackIds = ['oxygen', 'navigation', 'power'];
@@ -14,6 +15,7 @@ function resolveSystemId(roomName, index) {
 }
 
 export default function CourierPanel({
+  skyHost,
   rooms,
   currentRoomIndex,
   onSelectRoom,
@@ -29,7 +31,7 @@ export default function CourierPanel({
 
   const repairRooms = useMemo(() => rooms.slice(0, 3), [rooms]);
   const clearedCount = repairRooms.filter((room) => room.cleared).length;
-  const ready = repairRooms.length > 0 && clearedCount === repairRooms.length;
+  const ready = rooms.length > 0 && rooms.every(room => room.cleared);
   const readiness = departed
     ? 'CLEAR'
     : ready
@@ -39,11 +41,15 @@ export default function CourierPanel({
     : 'STRANDED';
 
   useEffect(() => {
+    if (!skyHost) return;
     const renderer = createCourierScene(sky.current, canvas.current, () => setDeparted(true));
     scene.current = renderer;
     if (!renderer) setCanvasAvailable(false);
-    return () => renderer?.destroy();
-  }, []);
+    return () => {
+      renderer?.destroy();
+      scene.current = null;
+    };
+  }, [skyHost]);
 
   useEffect(() => {
     const renderer = scene.current;
@@ -56,17 +62,17 @@ export default function CourierPanel({
       }
     });
     if (ready) renderer.launch(acceptedRoomIndex >= 0);
-  }, [repairRooms, currentRoomIndex, judging, ready, acceptedRoomIndex]);
+  }, [skyHost, repairRooms, currentRoomIndex, judging, ready, acceptedRoomIndex]);
 
   return (
     <aside className="card courier-panel" aria-label="Courier status">
+      {skyHost && createPortal(<canvas ref={sky} className="courier-sky" />, skyHost)}
       <h2>Courier status</h2>
       <div className="repair-view-label">
         <span>CREW RESCUE VESSEL</span>
         <span>{readiness}</span>
       </div>
       <div className="courier-view">
-        <canvas ref={sky} className="courier-sky" aria-hidden="true" />
         <canvas
           ref={canvas}
           className="courier-ship"
@@ -75,7 +81,7 @@ export default function CourierPanel({
         />
         {(departed || (!canvasAvailable && ready)) && (
           <p className="courier-feedback" role="status">
-            All three repairs complete. Courier safely away.
+            Courier clear. All repairs complete.
           </p>
         )}
         {!departed && acceptedRoomIndex >= 0 && (
@@ -92,8 +98,8 @@ export default function CourierPanel({
       )}
 
       <div className="repair-track" aria-hidden="true">
-        {[0, 1, 2].map((idx) => (
-          <span key={idx} className={idx < clearedCount ? 'lit' : ''} />
+        {repairRooms.map((room, idx) => (
+          <span key={room.name} className={room.cleared ? 'lit' : ''} />
         ))}
       </div>
 

@@ -23,6 +23,17 @@ export async function createPostgresGame(pool) {
     if (!migration.applied) {
       await client.query(await readFile(new URL('../db/single-team-session.sql', import.meta.url), 'utf8'));
     }
+    const { rows: [tabSwitch] } = await client.query(`
+      SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'bughunt_team'::regclass
+        AND attname = 'disqualified_round_id' AND NOT attisdropped) AS applied`);
+    if (!tabSwitch.applied) {
+      await client.query(await readFile(new URL('../db/tab-switch.sql', import.meta.url), 'utf8'));
+    }
+    const { rows: [strikes] } = await client.query(
+      "SELECT to_regclass('bughunt_tab_switch') IS NOT NULL AS applied");
+    if (!strikes.applied) {
+      await client.query(await readFile(new URL('../db/tab-switch-strikes.sql', import.meta.url), 'utf8'));
+    }
   });
   const catalogue = await pool.query(
     'SELECT id, position, content, round_id FROM bughunt_challenge ORDER BY round_id, position');
@@ -43,9 +54,13 @@ export async function createPostgresGame(pool) {
     const token = randomBytes(32).toString('base64url');
     return transaction(pool, async client => {
       const { rows: [currentTeam] } = await client.query(`
-        SELECT id, name, language FROM bughunt_team
+        SELECT id, name, language, disqualified_at FROM bughunt_team
         WHERE id = $1 AND code_hash = $2 FOR UPDATE`, [team.id, team.code_hash]);
       if (!currentTeam) return;
+      if (currentTeam.disqualified_at) return { disqualified: true };
+      const { rowCount: tabSwitches } = await client.query(
+        'SELECT 1 FROM bughunt_tab_switch WHERE team_id = $1', [team.id]);
+      currentTeam.tabSwitches = tabSwitches;
       const { rowCount } = await client.query(`
         INSERT INTO bughunt_session (token_hash, team_id, expires_at)
         VALUES ($1, $2, now() + interval '12 hours')
@@ -65,9 +80,45 @@ export async function createPostgresGame(pool) {
   async function teamForToken(token) {
     if (!token || token.length !== 43) return;
     const { rows: [team] } = await pool.query(`
-      SELECT t.id, t.name, t.language FROM bughunt_session s JOIN bughunt_team t ON t.id = s.team_id
-      WHERE s.token_hash = $1 AND s.expires_at > now()`, [tokenHash(token)]);
+      SELECT t.id, t.name, t.language,
+        (SELECT count(*)::int FROM bughunt_tab_switch WHERE team_id = t.id) AS "tabSwitches"
+      FROM bughunt_session s JOIN bughunt_team t ON t.id = s.team_id
+      WHERE s.token_hash = $1 AND s.expires_at > now() AND t.disqualified_at IS NULL`, [tokenHash(token)]);
     return team;
+  }
+
+  async function reportTabSwitch(token, roundNo, eventId) {
+    if (token?.length !== 43) return 'unauthorized';
+    const hash = tokenHash(token);
+    return transaction(pool, async client => {
+      const { rows: [team] } = await client.query(`
+        SELECT t.id, t.language FROM bughunt_session s JOIN bughunt_team t ON t.id = s.team_id
+        WHERE s.token_hash = $1 AND s.expires_at > now() AND t.disqualified_at IS NULL
+        FOR UPDATE OF t`, [hash]);
+      const { rows: [previous] } = await client.query(`
+        SELECT strike FROM bughunt_tab_switch WHERE token_hash = $1 AND event_id = $2`, [hash, eventId]);
+      if (previous) return previous.strike === 1 ? 'warned' : 'disqualified';
+      if (!team) return 'unauthorized';
+      const { rowCount: activeSession } = await client.query(`
+        SELECT 1 FROM bughunt_session WHERE token_hash = $1 AND expires_at > now() FOR UPDATE`, [hash]);
+      if (!activeSession) return 'unauthorized';
+      if (!team.language) return 'inactive';
+      await client.query('SELECT id FROM bughunt_round ORDER BY id FOR SHARE');
+      const state = await rounds.currentRound(client);
+      if (state.roundNo !== roundNo || state.status !== 'running') return 'inactive';
+      const { rowCount } = await client.query(
+        'SELECT 1 FROM bughunt_tab_switch WHERE team_id = $1', [team.id]);
+      const strike = rowCount + 1;
+      await client.query(`
+        INSERT INTO bughunt_tab_switch (team_id, strike, token_hash, event_id) VALUES ($1, $2, $3, $4)`,
+      [team.id, strike, hash, eventId]);
+      if (strike === 1) return 'warned';
+      await client.query(`
+        UPDATE bughunt_team SET disqualified_at = clock_timestamp(), disqualified_round_id = $2
+        WHERE id = $1`, [team.id, roundNo]);
+      await client.query('DELETE FROM bughunt_session WHERE token_hash = $1', [hash]);
+      return 'disqualified';
+    });
   }
 
   async function selectLanguage(team, language) {
@@ -93,7 +144,9 @@ export async function createPostgresGame(pool) {
 
   function queueSubmission(team, challenge, code, retryKey) {
     return transaction(pool, async client => {
-      await client.query('SELECT id FROM bughunt_team WHERE id = $1 FOR UPDATE', [team.id]);
+      const { rows: [currentTeam] } = await client.query(
+        'SELECT disqualified_at FROM bughunt_team WHERE id = $1 FOR UPDATE', [team.id]);
+      if (currentTeam.disqualified_at) return { disqualified: true };
       const { rows: [previous] } = await client.query(
         'SELECT id, status FROM bughunt_submission WHERE team_id = $1 AND retry_key = $2', [team.id, retryKey]);
       if (previous) return { attempt: previous, duplicate: true };
@@ -149,7 +202,7 @@ export async function createPostgresGame(pool) {
   }
 
   return {
-    login, logout, teamForToken, selectLanguage, challenges, solvedChallenges, ...rounds, standings,
+    login, logout, teamForToken, reportTabSwitch, selectLanguage, challenges, solvedChallenges, ...rounds, standings,
     ...createTeamRecovery(pool),
     ...await createOrganizers(pool),
     ...createAdminOperations(pool),

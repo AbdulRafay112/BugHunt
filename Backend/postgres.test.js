@@ -146,6 +146,7 @@ test('Organizers control the round clock and teams can only enter the open round
     request('/submissions', 'POST', { challengeId, idempotencyKey, code: 'print(5)', language: 'python' }, token);
 
   assert.equal((await status()).body.status, 'scheduled');
+  assert.equal((await change(1, 'end')).status, 409);
   assert.equal((await list()).status, 403);
   assert.equal((await change(1, 'start', {}, token)).status, 401);
   assert.equal((await change(2, 'start')).status, 409);
@@ -198,10 +199,14 @@ test('Organizers control the round clock and teams can only enter the open round
   assert.equal(standing.round1Points, 10);
   assert.equal(standing.round2Points, 10);
   assert.equal(standing.totalPoints, 20);
-  await pool.query(`UPDATE bughunt_round SET started_at = now() - interval '61 minutes',
-    ends_at = now() - interval '1 minute' WHERE id = 2`);
+  assert.equal((await change(2, 'pause')).body.status, 'paused');
+  assert.equal((await change(2, 'end', {}, token)).status, 401);
+  assert.equal((await change(2, 'end')).body.status, 'ended');
+  assert.equal((await change(2, 'end')).status, 409);
   assert.equal((await status()).body.status, 'ended');
   assert.equal((await submission(22, 'event-over')).status, 403);
+  const audit = (await request('/admin/activity', 'GET', null, roundAdminKey)).body;
+  assert.ok(audit.some(event => event.action === 'end' && event.roundNo === 2));
 });
 
 test('Organizer code replacement revokes only the affected team’s sessions and preserves its work', { skip: !database }, async t => {
@@ -235,8 +240,18 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   assert.equal((await request(path, 'POST', change, first.token)).status, 401);
   const teams = (await request('/admin/teams', 'GET', null, roundAdminKey)).body;
   assert.deepEqual(teams[0], { id: first.team.id, name: 'Nova Squad', language: 'python', codeVersion: 1,
-    sessionId: teams[0].sessionId, sessionExpiresAt: teams[0].sessionExpiresAt });
+    sessionId: teams[0].sessionId, sessionExpiresAt: teams[0].sessionExpiresAt,
+    disqualifiedAt: null, disqualifiedRoundNo: null });
   assert.ok(teams[0].sessionId && teams[0].sessionExpiresAt);
+  const release = await request('/admin/teams/' + first.team.id + '/release-session', 'POST',
+    { sessionId: teams[0].sessionId, reason: 'Team switched devices' }, roundAdminKey);
+  assert.equal(release.status, 204);
+  assert.equal((await request('/me', 'GET', null, first.token)).status, 401);
+  const afterRelease = await signIn(oldCode);
+  assert.equal(afterRelease.status, 200);
+  assert.equal(afterRelease.body.team.language, 'python');
+  assert.equal((await request('/drafts/12/python', 'GET', null, afterRelease.body.token)).body.code, 'print(5)');
+  assert.equal((await request('/me/summary', 'GET', null, afterRelease.body.token)).body.points, 10);
 
   const replacements = await Promise.all([
     request(path, 'POST', change, roundAdminKey),
@@ -246,7 +261,7 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   const { team, accessCode } = replacements.find(item => item.status === 200).body;
   assert.equal(team.codeVersion, 2);
   assert.equal((await signIn(oldCode)).status, 401);
-  assert.equal((await request('/me', 'GET', null, first.token)).status, 401);
+  assert.equal((await request('/me', 'GET', null, afterRelease.body.token)).status, 401);
   assert.equal((await request('/me', 'GET', null, other.token)).status, 200);
   const restored = await signIn(accessCode);
   assert.equal(restored.status, 200);
@@ -257,13 +272,43 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   assert.equal((await game.standings())[0].totalPoints, 10);
   const audits = (await pool.query('SELECT team_id, code_version, reason FROM bughunt_team_code_change')).rows;
   assert.deepEqual(audits, [{ team_id: first.team.id, code_version: 2, reason: change.reason }]);
+
+  const firstSwitch = { roundNo: 1, eventId: '1'.repeat(32) };
+  const secondSwitch = { roundNo: 1, eventId: '2'.repeat(32) };
+  const reportSwitch = (body, session = token) => request('/auth/tab-switch', 'POST', body, session);
+  assert.equal((await reportSwitch({ ...firstSwitch, roundNo: 2 })).status, 409);
+  await request('/admin/rounds/1/pause', 'POST', {}, roundAdminKey);
+  assert.equal((await reportSwitch(firstSwitch)).status, 409);
+  await request('/admin/rounds/1/resume', 'POST', {}, roundAdminKey);
+  const warning = { status: 'warned', tabSwitches: 1 };
+  const deliveries = await Promise.all([reportSwitch(firstSwitch), reportSwitch(firstSwitch)]);
+  for (const delivery of deliveries) assert.deepEqual(delivery.body, warning);
+  assert.equal((await request('/me', 'GET', null, token)).body.tabSwitches, 1);
+  await request('/auth/logout', 'POST', {}, token);
+  const warnedSession = await signIn(accessCode);
+  assert.equal(warnedSession.body.team.tabSwitches, 1);
+  const warnedToken = warnedSession.body.token;
+  const verdict = { status: 'disqualified', tabSwitches: 2 };
+  const repeatedVerdict = await Promise.all([reportSwitch(secondSwitch, warnedToken), reportSwitch(secondSwitch, warnedToken)]);
+  for (const delivery of repeatedVerdict) assert.deepEqual(delivery.body, verdict);
+  assert.equal((await request('/me', 'GET', null, warnedToken)).status, 401);
+  assert.equal((await request('/me', 'GET', null, token)).status, 401);
+  assert.equal((await signIn(accessCode)).body.error.code, 'team_disqualified');
+  const disqualified = (await request('/admin/teams', 'GET', null, roundAdminKey)).body[0];
+  assert.equal(disqualified.disqualifiedRoundNo, 1);
+  assert.ok(disqualified.disqualifiedAt);
+  assert.equal(disqualified.sessionId, null);
+  const replacement = (await request(path, 'POST', { expectedVersion: 2, reason: 'Code rotation' }, roundAdminKey)).body;
+  assert.equal((await signIn(replacement.accessCode)).body.error.code, 'team_disqualified');
+  assert.equal((await game.standings())[0].totalPoints, 10);
 });
 
 test('organizer sessions protect event controls and attribute recovery and announcements', { skip: !database }, async t => {
   const pool = await isolatedPool(t);
   await prepareRounds(pool);
   await pool.query('INSERT INTO bughunt_round (id) VALUES (1)');
-  await pool.query('INSERT INTO bughunt_challenge (id, position, content) VALUES (12,1,$1)', [{ title: 'Example' }]);
+  await pool.query(`INSERT INTO bughunt_challenge (id, position, content, round_id)
+    VALUES (12,1,$1,1), (22,1,$1,2)`, [{ title: 'Example' }]);
   const game = await createPostgresGame(pool);
   const username = 'event-lead';
   const password = 'unique-organizer-test-password';
@@ -300,6 +345,27 @@ test('organizer sessions protect event controls and attribute recovery and annou
   await pool.query('INSERT INTO bughunt_worker_status VALUES (1, now(), true)');
   assert.equal((await admin('/overview')).body.health.judge0, 'reachable');
   assert.equal((await admin('/rounds/1/start', { method: 'POST' })).body.status, 'running');
+  const ended = await admin('/rounds/1/end', { method: 'POST' });
+  assert.equal(ended.status, 200);
+  assert.equal(ended.body.status, 'intermission');
+  assert.equal(ended.body.roundNo, 2);
+  assert.ok(Date.parse(ended.body.intermissionEndsAt) - Date.parse(ended.body.serverTime) >= 899_000);
+  assert.equal((await admin('/rounds/2/start', { method: 'POST' })).status, 409);
+  const extension = { minutes: 5, expectedEndsAt: ended.body.intermissionEndsAt };
+  const additions = await Promise.all([
+    admin('/rounds/2/extend-break', { body: extension }),
+    admin('/rounds/2/extend-break', { body: extension }),
+  ]);
+  assert.deepEqual(additions.map(result => result.status).sort(), [200, 409]);
+  const extended = additions.find(result => result.status === 200).body;
+  assert.equal(Date.parse(extended.intermissionEndsAt) - Date.parse(ended.body.intermissionEndsAt), 300_000);
+  assert.equal((await (await createPostgresGame(pool)).currentRound()).intermissionEndsAt.toISOString(),
+    extended.intermissionEndsAt);
+  const jumped = (await admin('/rounds/2/start', { body: { skipIntermission: true } })).body;
+  assert.equal(jumped.status, 'running');
+  assert.equal(Date.parse(jumped.endsAt) - Date.parse(jumped.startedAt), 60 * 60_000);
+  assert.equal(jumped.intermissionEndsAt, jumped.startedAt);
+  assert.equal((await admin('/rounds/2/extend-break', { body: extension })).status, 409);
   assert.equal((await admin('/judge-errors')).body.length, 0);
 
   const teamOptions = { body: { teamName: 'Nova Squad', accessCode: 'local-test-unique-code' } };
@@ -320,7 +386,8 @@ test('organizer sessions protect event controls and attribute recovery and annou
   assert.equal(announcement.status, 201);
   assert.deepEqual((await request('/announcements/latest', { headers: activeTeam })).body, announcement.body);
   const activity = (await admin('/activity')).body;
-  assert.deepEqual(new Set(activity.map(item => item.action)), new Set(['start', 'session_release', 'announcement']));
+  assert.deepEqual(new Set(activity.map(item => item.action)),
+    new Set(['start', 'end', 'extend-break', 'session_release', 'announcement']));
   assert.ok(activity.every(item => item.organizer === username));
   const logout = await admin('/logout', { method: 'POST' });
   assert.equal(logout.status, 204);

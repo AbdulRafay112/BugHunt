@@ -18,6 +18,7 @@ export function createApiRouter(game, adminOptions) {
   router.get('/public/progress', arena.progress);
   router.post('/auth/login', team.login);
   router.post('/auth/logout', team.logout);
+  router.post('/auth/tab-switch', team.tabSwitch);
   if (game.organizerLogin) {
     router.use('/admin', createAdminRouter(game, adminOptions));
     router.get('/announcements/latest', team.authenticate, async (_req, res) => {

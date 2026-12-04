@@ -1,21 +1,43 @@
-/* Futuristic Esports Command Deck styles for /admin */
+/* Organizer sign-in and control room */
+.organizer-team-link {
+  color: var(--signal-accent);
+  text-decoration: none;
+  font-size: .9rem;
+}
+.organizer-team-link:hover { text-decoration: underline; }
+.organizer-team-link:focus-visible { outline: 2px solid var(--signal-accent); outline-offset: 4px; }
+.organizer-sign-in .signal-console > .signal-eyebrow { margin-bottom: 12px; }
+
 .esports-admin {
-  --hud-bg: #090f1d;
-  --hud-surface: rgba(18, 31, 51, 0.9);
-  --hud-surface-2: rgba(25, 41, 66, 0.96);
-  --hud-edge: rgba(157, 214, 255, 0.24);
-  --hud-edge-bright: rgba(95, 212, 255, 0.42);
-  --hud-cyan: #9dd6ff;
-  --hud-violet: #78bdf0;
-  --hud-emerald: #7cf0b5;
-  --hud-amber: #ffd166;
-  --hud-rose: #ff7a9a;
-  --hud-text: #eff7ff;
-  --hud-muted: #b0c2df;
-  --hud-display: var(--font-orbitron), 'Orbitron', var(--sans);
+  --hud-bg: var(--signal-ink);
+  --hud-surface: #132139;
+  --hud-surface-2: var(--signal-surface);
+  --hud-edge: var(--signal-edge);
+  --hud-edge-bright: #769bc3;
+  --hud-cyan: var(--signal-accent);
+  --hud-violet: #8db9e2;
+  --hud-emerald: #c1e4ff;
+  --hud-amber: #d0dfef;
+  --hud-rose: #f6c1ca;
+  --hud-text: var(--signal-text);
+  --hud-muted: #c0cfe2;
+  --hud-display: var(--signal-title);
+  --hud-scroll-thumb: #527399;
+  --hud-scroll-track: #101d30;
+  --sans: var(--signal-title);
   position: relative;
-  min-height: 100vh;
+  min-height: 100svh;
   color: var(--hud-text);
+}
+
+html:has(.esports-admin) {
+  scrollbar-width: thin;
+  scrollbar-color: #527399 #101d30;
+}
+
+.esports-admin :is(.hud-table-wrap, .hud-scroll-list, .hud-timeline, .hud-textarea, .modal-card) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hud-scroll-thumb) var(--hud-scroll-track);
 }
 
 .esports-grid-bg {
@@ -24,8 +46,8 @@
   pointer-events: none;
   z-index: 0;
   background-image:
-    linear-gradient(rgba(95, 212, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(179, 136, 255, 0.035) 1px, transparent 1px);
+    linear-gradient(rgba(157, 214, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(157, 214, 255, 0.035) 1px, transparent 1px);
   background-size: 44px 44px;
   mask-image: radial-gradient(ellipse at 50% 25%, black 35%, transparent 85%);
 }
@@ -41,54 +63,18 @@
   flex-wrap: wrap;
   gap: 12px 18px;
   padding: 12px 24px;
-  background: rgba(8, 6, 18, 0.88);
-  border-bottom: 1px solid rgba(95, 212, 255, 0.2);
+  background: rgba(9, 15, 29, 0.94);
+  border-bottom: 1px solid rgba(157, 214, 255, 0.2);
   backdrop-filter: blur(14px);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
 }
 
-.hud-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.hud-brand-emblem {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, rgba(95, 212, 255, 0.2), rgba(179, 136, 255, 0.25));
-  border: 1px solid rgba(95, 212, 255, 0.45);
-  color: var(--hud-cyan);
-  font: 900 0.9rem var(--hud-display);
-  box-shadow: 0 0 18px rgba(95, 212, 255, 0.2);
-}
-
-.hud-brand-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.hud-brand-title {
-  font: 800 0.98rem var(--hud-display);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #fff;
-}
-
-.hud-brand-title span {
-  color: var(--hud-cyan);
-}
-
-.hud-brand-sub {
-  font: 500 0.72rem var(--mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+.hud-topbar .signal-brand { flex-wrap: wrap; }
+.hud-topbar .signal-brand small {
   color: var(--hud-muted);
+  font-size: .63em;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 .hud-topbar-right {
@@ -114,30 +100,30 @@
   font: 600 0.75rem var(--mono);
   letter-spacing: 0.04em;
   border: 1px solid var(--hud-edge);
-  background: rgba(18, 13, 36, 0.9);
+  background: var(--hud-bg);
   color: var(--hud-muted);
 }
 
 .hud-pill.ok {
-  border-color: rgba(124, 240, 181, 0.42);
+  border-color: rgba(174, 215, 245, 0.42);
   color: var(--hud-emerald);
-  background: rgba(20, 50, 42, 0.55);
+  background: var(--hud-surface-2);
 }
 
 .hud-pill.cyan {
-  border-color: rgba(95, 212, 255, 0.45);
+  border-color: rgba(157, 214, 255, 0.45);
   color: var(--hud-cyan);
-  background: rgba(15, 39, 54, 0.55);
+  background: var(--hud-surface-2);
 }
 
 .hud-pill.warn {
-  border-color: rgba(255, 209, 102, 0.45);
+  border-color: rgba(176, 194, 223, 0.45);
   color: var(--hud-amber);
-  background: rgba(54, 41, 16, 0.55);
+  background: var(--hud-surface-2);
 }
 
 .hud-pill.bad {
-  border-color: rgba(255, 122, 154, 0.5);
+  border-color: rgba(246, 193, 202, 0.5);
   color: var(--hud-rose);
   background: rgba(56, 18, 34, 0.65);
 }
@@ -168,7 +154,7 @@
   padding: 7px 13px;
   border-radius: 9px;
   border: 1px solid var(--hud-edge);
-  background: rgba(29, 20, 54, 0.92);
+  background: var(--hud-surface-2);
   color: var(--hud-text);
   font: 600 0.82rem var(--sans);
   cursor: pointer;
@@ -178,9 +164,9 @@
 
 .hud-btn:hover:not(:disabled) {
   border-color: var(--hud-edge-bright);
-  background: rgba(41, 28, 76, 0.96);
+  background: var(--signal-lift);
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(95, 212, 255, 0.12);
+  box-shadow: 0 6px 18px rgba(157, 214, 255, 0.12);
 }
 
 .hud-btn:disabled {
@@ -191,32 +177,32 @@
 
 .hud-btn.primary {
   background: linear-gradient(135deg, var(--hud-cyan), var(--hud-violet));
-  color: #090614;
+  color: var(--hud-bg);
   border: 0;
   font-weight: 700;
 }
 
 .hud-btn.primary:hover:not(:disabled) {
-  box-shadow: 0 6px 22px rgba(95, 212, 255, 0.28);
+  box-shadow: 0 6px 22px rgba(157, 214, 255, 0.28);
   filter: brightness(1.06);
 }
 
 .hud-btn.success {
-  background: linear-gradient(135deg, #56e39f, #38b2ac);
-  color: #06140f;
+  background: var(--hud-cyan);
+  color: var(--hud-bg);
   border: 0;
   font-weight: 700;
 }
 
 .hud-btn.warn {
-  background: rgba(66, 48, 16, 0.9);
-  border-color: rgba(255, 209, 102, 0.5);
-  color: #ffe8a8;
+  background: var(--hud-surface-2);
+  border-color: rgba(176, 194, 223, 0.5);
+  color: var(--hud-text);
 }
 
 .hud-btn.danger {
   background: rgba(68, 21, 40, 0.92);
-  border-color: rgba(255, 122, 154, 0.55);
+  border-color: rgba(246, 193, 202, 0.55);
   color: #ffdce5;
 }
 
@@ -235,42 +221,7 @@
   margin: 0 auto;
   padding: 22px 24px 64px;
   display: grid;
-  gap: 18px;
-}
-
-/* Auth Gate */
-.hud-auth-wrap {
-  min-height: calc(100vh - 96px);
-  display: grid;
-  place-items: center;
-  padding: 24px 16px;
-}
-
-.hud-auth-card {
-  position: relative;
-  width: 100%;
-  max-width: 470px;
-  padding: 30px;
-  border-radius: 20px;
-  background: linear-gradient(155deg, rgba(22, 16, 44, 0.95), rgba(10, 8, 22, 0.97));
-  border: 1px solid rgba(95, 212, 255, 0.3);
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  display: grid;
-  gap: 16px;
-}
-
-.hud-auth-card::before {
-  content: '';
-  position: absolute;
-  inset: 0 18% auto;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--hud-cyan), var(--hud-violet), transparent);
-}
-
-.hud-auth-card h1 {
-  margin: 2px 0 4px;
-  font: 800 1.55rem var(--hud-display);
-  letter-spacing: 0.04em;
+  gap: 22px;
 }
 
 .hud-field {
@@ -278,14 +229,14 @@
   gap: 6px;
   font-size: 0.84rem;
   font-weight: 600;
-  color: #d6ccef;
+  color: var(--hud-text);
 }
 
 .hud-input,
 .hud-textarea {
   width: 100%;
-  background: rgba(10, 7, 22, 0.92);
-  border: 1px solid rgba(179, 136, 255, 0.28);
+  background: var(--hud-bg);
+  border: 1px solid rgba(157, 214, 255, 0.28);
   border-radius: 10px;
   padding: 11px 13px;
   color: var(--hud-text);
@@ -297,7 +248,7 @@
 .hud-textarea:focus {
   outline: none;
   border-color: var(--hud-cyan);
-  box-shadow: 0 0 0 3px rgba(95, 212, 255, 0.14);
+  box-shadow: 0 0 0 3px rgba(157, 214, 255, 0.14);
 }
 
 .hud-textarea {
@@ -325,7 +276,7 @@
   left: 22px;
   right: 22px;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(95, 212, 255, 0.35), transparent);
+  background: linear-gradient(90deg, transparent, rgba(157, 214, 255, 0.35), transparent);
   pointer-events: none;
 }
 
@@ -348,10 +299,30 @@
 
 .hud-panel-title {
   margin: 0;
-  font: 700 1.12rem var(--hud-display);
-  letter-spacing: 0.03em;
+  font: 700 1.32rem/1.22 var(--hud-display);
+  letter-spacing: -.02em;
   color: #fff;
 }
+
+.hud-page-heading { display: grid; gap: 12px; margin-bottom: 4px; }
+.hud-page-heading h1 { margin: 0; font: 700 clamp(1.75rem, 4vw, 2.6rem)/1.12 var(--hud-display); letter-spacing: -.055em; }
+.hud-section-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.hud-section-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--hud-edge);
+  border-radius: 8px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font-weight: 600;
+  font-size: .9rem;
+  text-decoration: none;
+}
+.hud-section-nav a:hover { color: var(--hud-cyan); border-color: var(--hud-cyan); }
+.hud-section-nav a:focus-visible, .hud-table-wrap:focus-visible { outline: 2px solid var(--hud-cyan); outline-offset: 3px; }
+.hud-shell :is(#manage-rounds, #manage-teams, #monitor-judging, #organizer-broadcast) { scroll-margin-top: 96px; }
 
 /* Overview 4-card Grid */
 .hud-overview-grid {
@@ -365,22 +336,22 @@
   overflow: hidden;
   border-radius: 15px;
   padding: 18px;
-  background: linear-gradient(155deg, rgba(25, 19, 48, 0.94), rgba(12, 9, 25, 0.94));
+  background: var(--hud-surface);
   border: 1px solid var(--hud-edge);
   display: grid;
   gap: 8px;
 }
 
 .hud-kpi.accent-cyan {
-  border-color: rgba(95, 212, 255, 0.34);
+  border-color: rgba(157, 214, 255, 0.34);
 }
 
 .hud-kpi.accent-emerald {
-  border-color: rgba(124, 240, 181, 0.34);
+  border-color: rgba(174, 215, 245, 0.34);
 }
 
 .hud-kpi.accent-amber {
-  border-color: rgba(255, 209, 102, 0.34);
+  border-color: rgba(176, 194, 223, 0.34);
 }
 
 .hud-kpi-top {
@@ -391,9 +362,7 @@
 }
 
 .hud-kpi-label {
-  font: 600 0.72rem var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font: 600 .92rem/1.3 var(--hud-display);
   color: var(--hud-muted);
 }
 
@@ -431,10 +400,10 @@
   padding: 20px 24px;
   border-radius: 16px;
   background:
-    radial-gradient(circle at 12% 20%, rgba(95, 212, 255, 0.12), transparent 48%),
-    radial-gradient(circle at 88% 80%, rgba(179, 136, 255, 0.12), transparent 50%),
-    linear-gradient(145deg, rgba(22, 16, 44, 0.96), rgba(11, 8, 24, 0.96));
-  border: 1px solid rgba(95, 212, 255, 0.3);
+    radial-gradient(circle at 12% 20%, rgba(157, 214, 255, 0.12), transparent 48%),
+    radial-gradient(circle at 88% 80%, rgba(157, 214, 255, 0.12), transparent 50%),
+    var(--hud-surface);
+  border: 1px solid rgba(157, 214, 255, 0.3);
 }
 
 .hud-timer-digits {
@@ -442,27 +411,27 @@
   letter-spacing: 0.06em;
   line-height: 1;
   color: #fff;
-  text-shadow: 0 0 28px rgba(95, 212, 255, 0.3);
+  text-shadow: 0 0 28px rgba(157, 214, 255, 0.3);
 }
 
 .hud-timer-digits.running {
   color: #e8fcff;
-  text-shadow: 0 0 28px rgba(95, 212, 255, 0.45);
+  text-shadow: 0 0 28px rgba(157, 214, 255, 0.45);
 }
 
 .hud-timer-digits.paused {
   color: var(--hud-amber);
-  text-shadow: 0 0 24px rgba(255, 209, 102, 0.35);
+  text-shadow: 0 0 24px rgba(176, 194, 223, 0.35);
 }
 
 .hud-timer-digits.intermission {
   color: var(--hud-violet);
-  text-shadow: 0 0 24px rgba(179, 136, 255, 0.4);
+  text-shadow: 0 0 24px rgba(157, 214, 255, 0.4);
 }
 
 .hud-timer-digits.low {
   color: var(--hud-rose);
-  text-shadow: 0 0 28px rgba(255, 122, 154, 0.5);
+  text-shadow: 0 0 28px rgba(246, 193, 202, 0.5);
 }
 
 .hud-clock-meta {
@@ -474,8 +443,8 @@
 .hud-meta-box {
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(9, 6, 20, 0.72);
-  border: 1px solid rgba(179, 136, 255, 0.16);
+  background: var(--hud-bg);
+  border: 1px solid rgba(157, 214, 255, 0.16);
 }
 
 .hud-meta-box span {
@@ -506,8 +475,8 @@
 }
 
 .hud-round-card.active {
-  border-color: rgba(95, 212, 255, 0.45);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.4), 0 0 26px rgba(95, 212, 255, 0.08);
+  border-color: rgba(157, 214, 255, 0.45);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.4), 0 0 26px rgba(157, 214, 255, 0.08);
 }
 
 .hud-round-actions {
@@ -522,7 +491,7 @@
   align-items: center;
   gap: 8px;
   padding-top: 10px;
-  border-top: 1px solid rgba(179, 136, 255, 0.14);
+  border-top: 1px solid rgba(157, 214, 255, 0.14);
 }
 
 .hud-extend-input {
@@ -530,7 +499,7 @@
   padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--hud-edge);
-  background: rgba(9, 6, 20, 0.9);
+  background: var(--hud-bg);
   color: #fff;
   font: 600 0.88rem var(--mono);
 }
@@ -550,26 +519,26 @@
   padding: 12px 16px;
   border-radius: 12px;
   border: 1px solid var(--hud-edge);
-  background: rgba(20, 14, 39, 0.92);
+  background: var(--hud-surface);
   font-size: 0.9rem;
 }
 
 .hud-banner.success {
-  border-color: rgba(124, 240, 181, 0.5);
-  background: rgba(14, 42, 34, 0.82);
-  color: #d7ffeb;
+  border-color: rgba(174, 215, 245, 0.5);
+  background: var(--hud-surface-2);
+  color: var(--hud-text);
 }
 
 .hud-banner.error {
-  border-color: rgba(255, 122, 154, 0.55);
+  border-color: rgba(246, 193, 202, 0.55);
   background: rgba(52, 16, 30, 0.88);
   color: #ffe0e8;
 }
 
 .hud-banner.warn {
-  border-color: rgba(255, 209, 102, 0.5);
-  background: rgba(48, 36, 13, 0.85);
-  color: #fff0c2;
+  border-color: rgba(176, 194, 223, 0.5);
+  background: var(--hud-surface-2);
+  color: var(--hud-text);
 }
 
 .hud-code-vault {
@@ -581,8 +550,8 @@
   padding: 18px 20px;
   border-radius: 14px;
   border: 1px solid var(--hud-emerald);
-  background: linear-gradient(135deg, rgba(16, 46, 39, 0.95), rgba(11, 26, 28, 0.95));
-  box-shadow: 0 12px 32px rgba(124, 240, 181, 0.14);
+  background: var(--hud-surface-2);
+  box-shadow: 0 12px 32px rgba(174, 215, 245, 0.14);
 }
 
 .hud-code-value {
@@ -591,8 +560,8 @@
   color: var(--hud-emerald);
   padding: 6px 12px;
   border-radius: 8px;
-  background: rgba(5, 16, 14, 0.72);
-  border: 1px solid rgba(124, 240, 181, 0.3);
+  background: var(--hud-bg);
+  border: 1px solid rgba(174, 215, 245, 0.3);
 }
 
 /* Teams Table */
@@ -624,7 +593,7 @@
   display: inline-flex;
   padding: 3px;
   border-radius: 10px;
-  background: rgba(9, 6, 20, 0.86);
+  background: var(--hud-bg);
   border: 1px solid var(--hud-edge);
   gap: 3px;
 }
@@ -640,20 +609,22 @@
 }
 
 .hud-filter-tab.active {
-  background: rgba(95, 212, 255, 0.18);
+  background: rgba(157, 214, 255, 0.18);
   color: var(--hud-cyan);
 }
 
 .hud-table-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: min(530px, 65vh);
   border-radius: 12px;
-  border: 1px solid rgba(179, 136, 255, 0.15);
-  background: rgba(9, 6, 20, 0.58);
+  border: 1px solid rgba(157, 214, 255, 0.15);
+  background: var(--hud-bg);
 }
 
 .hud-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   min-width: 720px;
 }
 
@@ -661,20 +632,25 @@
 .hud-table td {
   padding: 12px 14px;
   text-align: left;
-  border-bottom: 1px solid rgba(179, 136, 255, 0.12);
+  border-bottom: 1px solid rgba(157, 214, 255, 0.12);
   font-size: 0.88rem;
 }
 
-.hud-table th {
-  font: 600 0.72rem var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #cbbaf2;
-  background: rgba(20, 14, 42, 0.75);
+.hud-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font: 700 .87rem var(--hud-display);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--hud-muted);
+  background: var(--hud-surface-2);
 }
+.hud-table th[scope='row'] { min-width: 150px; font-weight: 600; color: var(--hud-text); letter-spacing: normal; text-transform: none; }
+.hud-table tbody tr:nth-child(even) { background: #121e32; }
 
 .hud-table tbody tr:hover {
-  background: rgba(95, 212, 255, 0.045);
+  background: rgba(157, 214, 255, 0.045);
 }
 
 .hud-table tbody tr:last-child td {
@@ -687,7 +663,7 @@
   border-radius: 6px;
   font: 600 0.76rem var(--mono);
   border: 1px solid var(--hud-edge);
-  background: rgba(28, 20, 52, 0.8);
+  background: var(--hud-surface-2);
 }
 
 /* Split Monitor + Timeline */
@@ -711,7 +687,7 @@
   padding: 12px 14px;
   border-radius: 11px;
   background: rgba(38, 15, 28, 0.65);
-  border: 1px solid rgba(255, 122, 154, 0.28);
+  border: 1px solid rgba(246, 193, 202, 0.28);
 }
 
 .hud-error-top {
@@ -739,15 +715,15 @@
   top: 8px;
   bottom: 8px;
   width: 2px;
-  background: linear-gradient(180deg, var(--hud-cyan), rgba(179, 136, 255, 0.18));
+  background: linear-gradient(180deg, var(--hud-cyan), rgba(157, 214, 255, 0.18));
 }
 
 .hud-timeline-item {
   position: relative;
   padding: 11px 14px;
   border-radius: 11px;
-  background: rgba(14, 10, 29, 0.85);
-  border: 1px solid rgba(179, 136, 255, 0.18);
+  background: var(--hud-surface);
+  border: 1px solid rgba(157, 214, 255, 0.18);
   display: grid;
   gap: 5px;
 }
@@ -787,15 +763,15 @@
   gap: 12px;
   padding: 16px;
   border-radius: 13px;
-  background: rgba(9, 7, 22, 0.88);
-  border: 1px dashed rgba(95, 212, 255, 0.38);
+  background: var(--hud-bg);
+  border: 1px dashed rgba(157, 214, 255, 0.38);
 }
 
 .hud-preview-bubble {
   padding: 14px;
   border-radius: 11px;
-  background: linear-gradient(145deg, rgba(31, 23, 58, 0.92), rgba(17, 13, 35, 0.95));
-  border: 1px solid rgba(179, 136, 255, 0.34);
+  background: var(--hud-surface-2);
+  border: 1px solid rgba(157, 214, 255, 0.34);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.55;
@@ -844,4 +820,24 @@
   .hud-clock-meta {
     grid-template-columns: 1fr;
   }
+  .hud-shell :is(#manage-rounds, #manage-teams, #monitor-judging, #organizer-broadcast) { scroll-margin-top: 160px; }
+}
+
+.esports-admin .modal-card {
+  background: var(--hud-surface);
+  border-color: var(--hud-edge);
+}
+.esports-admin :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--hud-cyan);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-dot.pulse { animation: none; }
+  .hud-btn { transition: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-page-heading, .hud-overview-grid { animation: hud-arrival .38s ease-out both; }
+  .hud-overview-grid { animation-delay: .07s; }
+  @keyframes hud-arrival { from { opacity: 0; transform: translateY(7px); } }
 }

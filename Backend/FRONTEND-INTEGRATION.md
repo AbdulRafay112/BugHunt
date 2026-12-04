@@ -11,27 +11,24 @@ Sign in → choose one language → wait for organizers → Round 1 (60 min)
 Within either round: pick a room → edit or restore a draft → submit → check the verdict
 ```
 
-## Connect to the laptop
+## Connect to QA
 
-- Join the same private Wi-Fi as the rehearsal laptop. For the current session, open `http://192.168.0.110:3081/api/health` in a browser on your computer. A healthy API returns `{"ok":true}`. If the laptop's Wi-Fi address changes, ask for the new base URL.
-- Set your frontend's API base URL to `http://192.168.0.110:3081/api`. Keep it in one config value so the same frontend build can move to an HTTPS API later.
-- Run the frontend locally over HTTP. The rehearsal API allows `http://localhost:5500`, `http://127.0.0.1:5500`, `http://localhost:5173`, and `http://127.0.0.1:5173`. An origin is the scheme, hostname, and port shown in your browser. Share your origin with the backend owner if you use a different port. If Postman can connect but your browser cannot, check the browser's network console and any local-network permission prompt.
-- The laptop stays on during the test. Teammates on a different network can use the local mock in their own checkout on port 3000 or wait for the staging deployment.
+Follow the [QA setup in the repository README](../README.md) to run the frontend and PostgreSQL API on your computer. Use the printed origin plus `/api` in Postman. The React frontend uses the same-origin Next.js proxy. Check `/api/health` for `{"ok":true}`. For a shared test server, use the origin provided by the organizer.
 
 ## Sign in with a rehearsal team
 
-Ask the backend owner for one of the preloaded QA teams and its access code. Keep the codes in the team chat or a private message. Use a different QA team for each tester or language because the backend keeps one language per team.
+Use one of the [local QA team accounts](../README.md#qa-sign-in-accounts). Use a different QA team for each tester or language because the backend keeps one language per team.
 
 `POST /auth/login` takes:
 
 ```json
-{ "teamName": "QA Alpha", "accessCode": "<code from the backend owner>" }
+{ "teamName": "QA Team 01", "accessCode": "BugHunt-QA-Team-01-Only" }
 ```
 
 On success, it returns a token and the team:
 
 ```json
-{ "token": "<team token>", "team": { "id": 1, "name": "QA Alpha", "language": null } }
+{ "token": "<team token>", "team": { "id": 1, "name": "QA Team 01", "language": null } }
 ```
 
 Send `Content-Type: application/json` with JSON bodies and `Authorization: Bearer <team token>` on team requests. For an unknown team or wrong code, expect `401` and ask the tester to check their credentials. Registration happens on the main event portal. The backend looks up the team in its database and checks the submitted code against its stored hash. An empty roster means every sign-in is rejected.
@@ -49,6 +46,7 @@ Paths below are relative to the API base URL. Team requests need the token.
 | `GET /health` | Public | `{"ok":true}`. A database outage returns HTTP 503. |
 | `POST /auth/login` | Public JSON body with `teamName`, `accessCode`. | `{token, team: {id, name, language}}`. |
 | `POST /auth/logout` | Team bearer token. | `204`, even if that token was already revoked. |
+| `POST /auth/tab-switch` | Team token and `{roundNo,eventId}`. The event ID is 32 lowercase hexadecimal characters. Reuse it when retrying the same report. | First report returns `{status: "warned", tabSwitches: 1}`. The second distinct report in an active round returns `{status: "disqualified", tabSwitches: 2}` and revokes the session. |
 | `GET /me` | Team token. | `{id, name, language}`. |
 | `PUT /me/language` | `{language}`. | The updated team object. |
 | `GET /rounds/current` | Team token. | `{roundNo, status, startedAt, endsAt, serverTime, pausedAt, intermissionEndsAt}` on the PostgreSQL API. All timestamps are UTC. Before a manual start, `startedAt` and `endsAt` are null. |
@@ -91,7 +89,7 @@ During the break, this response would show five minutes remaining.
 
 ### Organizer controls
 
-For Postman rehearsal, use `Authorization: Bearer <organizer key>`. Set the backend's `ROUND_ADMIN_KEY` to a random secret of at least 32 characters. For the web admin panel, sign organizers in to a server-side admin session. Have that server check the organizer's role and call these routes with the key. Keep the key in server-side configuration and use HTTPS. The organizer sign-in and this server-side connection still need to be built for the panel.
+For the QA admin panel and Postman, sign in using the organizer account. Postman should retain the cookie and send `X-BugHunt-Admin: 1` and the rehearsal `Origin` on organizer POSTs. Follow the [organizer API reference](ADMIN-FRONTEND.md) for the full contract.
 
 | Method and path | JSON body | Behavior |
 |---|---|---|

@@ -146,6 +146,25 @@
           "expectedOutput": "2\n"
         }
       ]
+    },
+    {
+      "id": 21,
+      "roundNo": 2,
+      "room": "Navigation",
+      "title": "Correct the Heading",
+      "difficulty": "easy",
+      "points": 10,
+      "story": "The navigation computer subtracts its correction. Repair it so the ship can follow the new heading. This question is for QA rehearsals.",
+      "expectedBehavior": "Read the heading and its signed correction. Print their sum.",
+      "starter": {
+        "python": "def corrected_heading(heading, correction):\n    return heading - correction\n\nheading, correction = map(int, input().split())\nprint(corrected_heading(heading, correction))",
+        "cpp": "#include <iostream>\nint correctedHeading(int heading, int correction) { return heading - correction; }\nint main() { int heading, correction; std::cin >> heading >> correction; std::cout << correctedHeading(heading, correction) << '\\n'; }",
+        "java": "import java.util.Scanner;\nclass Main {\n    static int correctedHeading(int heading, int correction) { return heading - correction; }\n    public static void main(String[] args) {\n        Scanner input = new Scanner(System.in);\n        System.out.println(correctedHeading(input.nextInt(), input.nextInt()));\n    }\n}"
+      },
+      "tests": [
+        { "input": "45 15\n", "expectedOutput": "60\n" },
+        { "input": "105 -30\n", "expectedOutput": "75\n" }
+      ]
     }
   ]
 }

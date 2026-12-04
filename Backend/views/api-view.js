@@ -1,5 +1,5 @@
-export function teamView({ id, name, language }) {
-  return { id, name, language };
+export function teamView({ id, name, language, tabSwitches = 0 }) {
+  return { id, name, language, ...(tabSwitches > 0 && { tabSwitches }) };
 }
 
 export function challengeSummaryView(challenge, { solved, language }) {

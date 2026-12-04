@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ApiError, adminApi } from '@/lib/api';
+import { readServerClock, syncServerClock } from '@/lib/serverClock';
 import { LANGUAGE_MAP, fmtRepairTime, fmtTime } from '@/lib/gameData';
-import SpaceBackdrop from './SpaceBackdrop';
+import SignalTransmission from './SignalTransmission';
 import '@/app/admin.css';
 
 function dateMs(value) {
@@ -26,7 +27,7 @@ function fmtTimestamp(value) {
 
 function fmtRelativeAge(value, nowMs) {
   const ms = dateMs(value);
-  if (ms === null) return '';
+  if (ms === null || nowMs === null) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
   if (diffSec < 60) return `${diffSec}s ago`;
   const diffMin = Math.floor(diffSec / 60);
@@ -61,6 +62,10 @@ function actionLabel(action) {
       return { text: 'Round Resume', tone: 'cyan' };
     case 'extend':
       return { text: 'Round Extend', tone: 'cyan' };
+    case 'extend-break':
+      return { text: 'Break Extended', tone: 'cyan' };
+    case 'end':
+      return { text: 'Round End', tone: 'warn' };
     case 'replace_code':
       return { text: 'Code Replaced', tone: 'bad' };
     case 'session_release':
@@ -87,10 +92,15 @@ export default function AdminControlRoom() {
 
   const [overview, setOverview] = useState(null);
   const [overviewDisconnected, setOverviewDisconnected] = useState(false);
-  const [roundState, setRoundState] = useState(null);
-  const [serverOffsetMs, setServerOffsetMs] = useState(0);
-  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
-  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [roundSync, setRoundSync] = useState(null);
+  const [, setClockTick] = useState(0);
+  const roundState = roundSync?.round;
+  const lastSyncedAt = roundSync ? new Date(roundSync.clock.epochMs) : null;
+  const syncRound = useCallback((round) => {
+    const clock = syncServerClock(round?.serverTime);
+    if (clock) setRoundSync(current =>
+      current && current.clock.epochMs > clock.epochMs ? current : { round, clock });
+  }, []);
 
   const [teams, setTeams] = useState([]);
   const [teamsLoading, setTeamsLoading] = useState(true);
@@ -130,8 +140,11 @@ export default function AdminControlRoom() {
     async ({ showSpinner = false } = {}) => {
       if (showSpinner) setTeamsLoading(true);
       const [ovRes, roundRes, teamsRes, errRes, actRes] = await Promise.allSettled([
-        adminApi.overview(),
-        adminApi.currentRound(),
+        adminApi.overview().then((value) => {
+          syncRound(value?.round);
+          return value;
+        }),
+        adminApi.currentRound().then(syncRound),
         adminApi.teams(),
         adminApi.judgeErrors(),
         adminApi.activity(),
@@ -148,19 +161,8 @@ export default function AdminControlRoom() {
       if (ovRes.status === 'fulfilled' && ovRes.value) {
         setOverview(ovRes.value);
         setOverviewDisconnected(false);
-        if (ovRes.value.round) {
-          setRoundState(ovRes.value.round);
-          const srvMs = dateMs(ovRes.value.round.serverTime);
-          if (srvMs !== null) setServerOffsetMs(srvMs - Date.now());
-        }
       } else {
         setOverviewDisconnected(true);
-      }
-
-      if (roundRes.status === 'fulfilled' && roundRes.value) {
-        setRoundState(roundRes.value);
-        const srvMs = dateMs(roundRes.value.serverTime);
-        if (srvMs !== null) setServerOffsetMs(srvMs - Date.now());
       }
 
       if (teamsRes.status === 'fulfilled') {
@@ -186,9 +188,8 @@ export default function AdminControlRoom() {
         setActivityErr(actRes.reason?.message || 'Could not load recent activity.');
       }
 
-      setLastSyncedAt(new Date());
     },
-    [handleUnauthorized]
+    [handleUnauthorized, syncRound]
   );
 
   // Verify organizer session on mount via GET /api/admin/me
@@ -233,13 +234,11 @@ export default function AdminControlRoom() {
     };
   }, [organizer, loadAll]);
 
-  // 1-second local clock tick synced to serverTime
   useEffect(() => {
-    const id = setInterval(() => {
-      setNowTickMs(Date.now());
-    }, 1000);
+    if (!organizer) return;
+    const id = setInterval(() => setClockTick(tick => tick + 1), 250);
     return () => clearInterval(id);
-  }, []);
+  }, [organizer]);
 
   async function handleLoginSubmit(e) {
     e.preventDefault();
@@ -298,11 +297,7 @@ export default function AdminControlRoom() {
           confirmModal.action,
           confirmModal.body
         );
-        if (updated) {
-          setRoundState(updated);
-          const srvMs = dateMs(updated.serverTime);
-          if (srvMs !== null) setServerOffsetMs(srvMs - Date.now());
-        }
+        syncRound(updated);
         setGlobalMsg({
           text: `${confirmModal.title} — executed.`,
           type: 'success',
@@ -334,23 +329,29 @@ export default function AdminControlRoom() {
   }
 
   function requestRoundAction(roundNo, action) {
+    const earlyStart = roundNo === 2 && action === 'start' && roundState?.status === 'intermission';
     const labelMap = {
-      start: `Start Round ${roundNo} (60 minutes)?`,
+      start: earlyStart ? 'End the break and start Round 2 now?' : `Start Round ${roundNo} (60 minutes)?`,
       pause: `Pause Round ${roundNo} and freeze submission intake?`,
       resume: `Resume Round ${roundNo} and adjust deadline by paused duration?`,
+      end: `End Round ${roundNo} for everyone?`,
     };
     const detailMap = {
       start:
         roundNo === 2
-          ? 'Confirm the 15-minute intermission is complete and Round 2 questions are loaded.'
+          ? 'Round 2 opens for every team with a full 60 minutes.'
           : 'All connected teams in the Waiting Room will immediately enter the Arena.',
       pause: 'Teams can edit drafts, but submissions are blocked until you resume.',
       resume: 'Countdown resumes from the paused remaining time.',
+      end: roundNo === 1
+        ? 'Submissions close now and the 15-minute break begins. Saved work and scores are kept.'
+        : 'Submissions close now and the competition ends. Saved work and scores are kept.',
     };
     setConfirmModal({
       kind: 'round',
       roundNo,
       action,
+      body: earlyStart ? { skipIntermission: true } : undefined,
       title: labelMap[action],
       detail: detailMap[action],
     });
@@ -358,9 +359,11 @@ export default function AdminControlRoom() {
 
   function requestRoundExtend(roundNo) {
     const minutes = Number(extendByRound[roundNo]);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60 || !roundState?.endsAt) {
+    const extendingBreak = roundNo === 2 && roundState?.status === 'intermission';
+    const deadline = extendingBreak ? roundState.intermissionEndsAt : roundState?.endsAt;
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60 || !deadline) {
       setGlobalMsg({
-        text: 'Extension must be a whole number between 1 and 60 minutes while the round has a deadline.',
+        text: 'Enter a whole number from 1 to 60 minutes for the active round or break.',
         type: 'error',
       });
       return;
@@ -368,10 +371,10 @@ export default function AdminControlRoom() {
     setConfirmModal({
       kind: 'round',
       roundNo,
-      action: 'extend',
-      body: { minutes, expectedEndsAt: roundState.endsAt },
-      title: `Extend Round ${roundNo} by +${minutes} minutes?`,
-      detail: `Includes expected deadline ${fmtTimestamp(roundState.endsAt)} to prevent duplicate extensions.`,
+      action: extendingBreak ? 'extend-break' : 'extend',
+      body: { minutes, expectedEndsAt: deadline },
+      title: `Extend ${extendingBreak ? 'the break' : `Round ${roundNo}`} by ${minutes} minutes?`,
+      detail: `Current deadline ${fmtTimestamp(deadline)}.`,
     });
   }
 
@@ -484,7 +487,7 @@ export default function AdminControlRoom() {
   }
 
   // Server-synced countdown calculation
-  const serverNowMs = nowTickMs + serverOffsetMs;
+  const serverNowMs = readServerClock(roundSync?.clock);
   let remainingSeconds = null;
   let totalWindowSeconds = 60 * 60;
   if (roundState) {
@@ -492,7 +495,7 @@ export default function AdminControlRoom() {
       const startMs = dateMs(roundState.startedAt);
       const endMs = dateMs(roundState.endsAt);
       if (endMs !== null) {
-        remainingSeconds = Math.max(0, Math.floor((endMs - serverNowMs) / 1000));
+        remainingSeconds = Math.max(0, Math.ceil((endMs - serverNowMs) / 1000));
         if (startMs !== null && endMs > startMs) {
           totalWindowSeconds = Math.max(60, Math.floor((endMs - startMs) / 1000));
         }
@@ -502,7 +505,7 @@ export default function AdminControlRoom() {
       const endMs = dateMs(roundState.endsAt);
       const pauseMs = dateMs(roundState.pausedAt);
       if (endMs !== null && pauseMs !== null) {
-        remainingSeconds = Math.max(0, Math.floor((endMs - pauseMs) / 1000));
+        remainingSeconds = Math.max(0, Math.ceil((endMs - pauseMs) / 1000));
         if (startMs !== null && endMs > startMs) {
           totalWindowSeconds = Math.max(60, Math.floor((endMs - startMs) / 1000));
         }
@@ -510,7 +513,7 @@ export default function AdminControlRoom() {
     } else if (roundState.status === 'intermission' && roundState.intermissionEndsAt) {
       const breakEndMs = dateMs(roundState.intermissionEndsAt);
       if (breakEndMs !== null) {
-        remainingSeconds = Math.max(0, Math.floor((breakEndMs - serverNowMs) / 1000));
+        remainingSeconds = Math.max(0, Math.ceil((breakEndMs - serverNowMs) / 1000));
         totalWindowSeconds = 15 * 60;
       }
     } else if (roundState.status === 'ended') {
@@ -569,27 +572,60 @@ export default function AdminControlRoom() {
   const charCount = announcementDraft.length;
   const charTone = charCount > 500 ? 'over' : charCount >= 420 ? 'near' : '';
 
+  if (!authChecked || !organizer) {
+    return (
+      <div className="signal-app organizer-sign-in" data-palette="ice">
+        <div className="page signal-page">
+          <header className="signal-header">
+            <div className="signal-brand"><span aria-hidden="true">✳</span> Bug Hunt</div>
+            <Link className="organizer-team-link" href="/">← Team check-in</Link>
+          </header>
+          <main className="signal-check-in" data-check-in-step="0">
+            <SignalTransmission
+              channel="Organizer uplink"
+              title="Mission"
+              accent="control."
+              copy="Sign in to manage competition rounds, team access, and announcements."
+              readout="Organizer channel"
+            />
+            <div className="signal-console">
+              <p className="signal-eyebrow">Event staff</p>
+              <h2>Organizer sign-in</h2>
+              <p className="signal-support">Enter the credentials for your organizer account.</p>
+              <form onSubmit={handleLoginSubmit}>
+                <label className="signal-field">
+                  Organizer username
+                  <input autoComplete="username" placeholder="e.g. event-lead" maxLength={40}
+                    value={loginUsername} disabled={!authChecked || loginBusy}
+                    onChange={event => setLoginUsername(event.target.value)} required />
+                </label>
+                <label className="signal-field">
+                  Password
+                  <input type="password" autoComplete="current-password" placeholder="Organizer password" maxLength={256}
+                    value={loginPassword} disabled={!authChecked || loginBusy}
+                    onChange={event => setLoginPassword(event.target.value)} required />
+                </label>
+                {loginError && <p className="signal-error" role="alert">{loginError}</p>}
+                <button type="submit" className="signal-primary" disabled={!authChecked || loginBusy}>
+                  {!authChecked ? 'Checking session…' : loginBusy ? 'Signing in…' : 'Open control room'}
+                  <span aria-hidden="true">↗</span>
+                </button>
+              </form>
+            </div>
+          </main>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="esports-admin">
-      <SpaceBackdrop isGame />
+    <div className="signal-app esports-admin" data-palette="ice">
       <div className="esports-grid-bg" aria-hidden="true" />
 
       <header className="hud-topbar">
-        <div className="hud-brand">
-          <div className="hud-brand-emblem" aria-hidden="true">
-            BH
-          </div>
-          <div className="hud-brand-text">
-            <div className="hud-brand-title">
-              PROGENESIS&apos;27 <span>// COMMAND DECK</span>
-            </div>
-            <div className="hud-brand-sub">Bug Hunt Organizer Telemetry &amp; Controls</div>
-          </div>
-        </div>
+        <div className="signal-brand"><span aria-hidden="true">✳</span> Bug Hunt <small>Control room</small></div>
 
         <div className="hud-topbar-right">
-          {organizer && (
-            <>
               <div className="hud-health-strip" aria-label="Infrastructure status">
                 <span className={`hud-pill ${overviewDisconnected ? 'bad' : 'ok'}`}>
                   <span className={`hud-dot ${overviewDisconnected ? '' : 'pulse'}`} />
@@ -618,97 +654,19 @@ export default function AdminControlRoom() {
               <button type="button" className="hud-btn sm danger" onClick={handleLogout}>
                 Sign out
               </button>
-            </>
-          )}
-          {!organizer && (
-            <Link href="/" className="hud-btn sm">
-              ← Team Portal
-            </Link>
-          )}
         </div>
       </header>
 
-      {!authChecked ? (
-        <div className="hud-auth-wrap">
-          <div className="hud-auth-card" role="status">
-            <div className="hud-eyebrow">Authorization check</div>
-            <h1>Verifying organizer session…</h1>
-            <p className="admin-note" style={{ margin: 0 }}>
-              Checking same-origin organizer credentials with mission control.
-            </p>
+      <main className="hud-shell">
+          <div className="hud-page-heading">
+            <h1>Competition control room</h1>
+            <nav className="hud-section-nav" aria-label="Control room sections">
+              <a href="#manage-rounds">Rounds</a>
+              <a href="#manage-teams">Teams</a>
+              <a href="#monitor-judging">Judge &amp; activity</a>
+              <a href="#organizer-broadcast">Broadcast</a>
+            </nav>
           </div>
-        </div>
-      ) : !organizer ? (
-        <div className="hud-auth-wrap">
-          <motion.form
-            className="hud-auth-card"
-            onSubmit={handleLoginSubmit}
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.28 }}
-          >
-            <div>
-              <div className="hud-eyebrow">Restricted access · Organizer auth</div>
-              <h1>Mission Control Sign-In</h1>
-              <p className="admin-note" style={{ margin: 0 }}>
-                Sign in with your provisioned organizer account. Sessions remain active for 8 hours
-                via HTTP-only cookie.
-              </p>
-            </div>
-
-            <label className="hud-field">
-              Organizer username
-              <input
-                className="hud-input"
-                type="text"
-                autoComplete="username"
-                placeholder="e.g. event-lead"
-                value={loginUsername}
-                disabled={loginBusy}
-                onChange={(e) => setLoginUsername(e.target.value)}
-                required
-              />
-            </label>
-
-            <label className="hud-field">
-              Password
-              <input
-                className="hud-input"
-                type="password"
-                autoComplete="current-password"
-                placeholder="Organizer password"
-                value={loginPassword}
-                disabled={loginBusy}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                required
-              />
-            </label>
-
-            {loginError && (
-              <div className="hud-banner error" role="alert">
-                {loginError}
-              </div>
-            )}
-
-            <button type="submit" className="hud-btn primary" disabled={loginBusy}>
-              {loginBusy ? 'Authenticating…' : 'Enter Control Room →'}
-            </button>
-
-            <Link
-              href="/"
-              style={{
-                textAlign: 'center',
-                color: 'var(--hud-muted)',
-                fontSize: '0.84rem',
-                textDecoration: 'none',
-              }}
-            >
-              Return to Team Check-In Portal
-            </Link>
-          </motion.form>
-        </div>
-      ) : (
-        <main className="hud-shell">
           {overviewDisconnected && (
             <div className="hud-banner error" role="alert">
               <span>
@@ -790,7 +748,6 @@ export default function AdminControlRoom() {
             <div className="hud-kpi">
               <div className="hud-kpi-top">
                 <span className="hud-kpi-label">Registered Teams</span>
-                <span className="hud-pill">ROSTER</span>
               </div>
               <div className="hud-kpi-val">{totalTeamsCount ?? '—'}</div>
               <div className="hud-kpi-sub">
@@ -801,7 +758,7 @@ export default function AdminControlRoom() {
             <div className="hud-kpi accent-emerald">
               <div className="hud-kpi-top">
                 <span className="hud-kpi-label">Active Teams</span>
-                <span className="hud-pill ok">{activeRatioPct}% ONLINE</span>
+                <span className="hud-pill ok">{activeRatioPct}% online</span>
               </div>
               <div className="hud-kpi-val">{activeTeamsCount ?? '—'}</div>
               <div className="hud-progress-track" aria-hidden="true">
@@ -817,7 +774,7 @@ export default function AdminControlRoom() {
                     (overview?.recentErrors ?? 0) > 0 ? 'bad' : 'ok'
                   }`}
                 >
-                  {overview?.recentErrors ?? 0} ERR / 15M
+                  {overview?.recentErrors ?? 0} errors in 15 min
                 </span>
               </div>
               <div className="hud-kpi-val">
@@ -854,11 +811,11 @@ export default function AdminControlRoom() {
           </section>
 
           {/* Countdown Timer HUD */}
-          <section className="hud-clock-card" aria-label="Server synchronized round timer">
+          <section className="hud-clock-card" id="manage-rounds" aria-label="Server synchronized round timer">
             <div style={{ display: 'grid', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span className="hud-eyebrow" style={{ margin: 0 }}>
-                  Server-authoritative match clock
+                  Match clock
                 </span>
                 <span className={`hud-pill ${currentRoundMeta.tone}`}>
                   <span
@@ -906,6 +863,11 @@ export default function AdminControlRoom() {
           </section>
 
           {/* Round 1 and Round 2 Management Cards */}
+          {roundState?.roundNo === 2 && roundState.status === 'ended' && (
+            <div className="hud-banner" role="status">
+              <span><strong>Competition complete.</strong> The final results are saved. Use a fresh rehearsal to run both rounds again.</span>
+            </div>
+          )}
           <section className="hud-rounds-grid" aria-label="Round management">
             {[1, 2].map((rNo) => {
               const isCurrent = roundState?.roundNo === rNo;
@@ -917,13 +879,13 @@ export default function AdminControlRoom() {
               const meta = statusMeta(effectiveStatus);
               const qCount = overview?.questions?.[String(rNo)] ?? 0;
 
-              const canStart = isCurrent && roundState?.status === 'scheduled';
+              const onBreak = isCurrent && rNo === 2 && roundState?.status === 'intermission';
+              const canStart = isCurrent && (roundState?.status === 'scheduled' || onBreak) &&
+                (overview ? qCount > 0 : !onBreak);
               const canPause = isCurrent && roundState?.status === 'running';
               const canResume = isCurrent && roundState?.status === 'paused';
               const canExtend =
-                isCurrent &&
-                (roundState?.status === 'running' || roundState?.status === 'paused') &&
-                Boolean(roundState?.endsAt);
+                onBreak || (isCurrent && (canPause || canResume) && Boolean(roundState?.endsAt));
 
               return (
                 <div
@@ -953,7 +915,7 @@ export default function AdminControlRoom() {
                       disabled={!canStart}
                       onClick={() => requestRoundAction(rNo, 'start')}
                     >
-                      ▶ Start Round {rNo}
+                      {onBreak ? 'Start Round 2 now' : `▶ Start Round ${rNo}`}
                     </button>
                     <button
                       type="button"
@@ -971,6 +933,14 @@ export default function AdminControlRoom() {
                     >
                       ▶ Resume
                     </button>
+                    <button
+                      type="button"
+                      className="hud-btn danger"
+                      disabled={!(canPause || canResume) || busyAction}
+                      onClick={() => requestRoundAction(rNo, 'end')}
+                    >
+                      End Round {rNo}
+                    </button>
                   </div>
 
                   <div className="hud-extend-row">
@@ -983,7 +953,7 @@ export default function AdminControlRoom() {
                         color: 'var(--hud-muted)',
                       }}
                     >
-                      Extend (1–60m)
+                      {onBreak ? 'Add to break (1–60m)' : 'Extend (1–60m)'}
                       <input
                         className="hud-extend-input"
                         type="number"
@@ -1017,7 +987,7 @@ export default function AdminControlRoom() {
                       disabled={!canExtend}
                       onClick={() => requestRoundExtend(rNo)}
                     >
-                      Extend
+                      {onBreak ? 'Extend break' : 'Extend'}
                     </button>
                   </div>
                 </div>
@@ -1026,11 +996,10 @@ export default function AdminControlRoom() {
           </section>
 
           {/* Team Management Table */}
-          <section className="hud-panel" aria-label="Team roster management">
+          <section className="hud-panel" id="manage-teams" aria-label="Team roster management">
             <div className="hud-panel-head">
               <div>
-                <div className="hud-eyebrow">Squad Roster &amp; Recovery</div>
-                <h2 className="hud-panel-title">Registered Teams ({filteredTeams.length})</h2>
+                <h2 className="hud-panel-title">Team roster</h2>
               </div>
               <button
                 type="button"
@@ -1074,15 +1043,15 @@ export default function AdminControlRoom() {
               </span>
             </div>
 
-            <div className="hud-table-wrap">
+            <div className="hud-table-wrap" role="region" aria-label="Registered teams and session controls" tabIndex={0}>
               <table className="hud-table">
                 <thead>
                   <tr>
-                    <th>Team</th>
-                    <th>Language</th>
-                    <th>Session Status</th>
-                    <th>Code Ver.</th>
-                    <th>Actions</th>
+                    <th scope="col">Team</th>
+                    <th scope="col">Language</th>
+                    <th scope="col">Session status</th>
+                    <th scope="col">Code version</th>
+                    <th scope="col">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1112,7 +1081,7 @@ export default function AdminControlRoom() {
                         : 'Not chosen';
                       return (
                         <tr key={t.id}>
-                          <td>
+                          <th scope="row">
                             <div style={{ fontWeight: 700 }}>{t.name}</div>
                             <div
                               style={{
@@ -1123,12 +1092,14 @@ export default function AdminControlRoom() {
                             >
                               ID #{t.id}
                             </div>
-                          </td>
+                          </th>
                           <td>
                             <span className="hud-lang-tag">{langLabel}</span>
                           </td>
                           <td>
-                            {hasSession ? (
+                            {t.disqualifiedAt ? (
+                              <span className="hud-pill bad">Disqualified · Round {t.disqualifiedRoundNo}</span>
+                            ) : hasSession ? (
                               <div style={{ display: 'grid', gap: 3 }}>
                                 <span className="hud-pill ok" style={{ width: 'fit-content' }}>
                                   <span className="hud-dot pulse" />
@@ -1195,11 +1166,11 @@ export default function AdminControlRoom() {
 
           {/* Judge Errors & Recent Activity Timeline */}
           <section className="hud-two-col">
-            <div className="hud-panel" aria-label="Judge errors monitoring">
+            <div className="hud-panel" id="monitor-judging" aria-label="Judge errors monitoring">
               <div className="hud-panel-head">
                 <div>
                   <div className="hud-eyebrow">Execution Telemetry</div>
-                  <h2 className="hud-panel-title">Judge Errors Monitor</h2>
+                  <h2 className="hud-panel-title">Judge errors</h2>
                 </div>
                 <span className={`hud-pill ${judgeErrors.length > 0 ? 'bad' : 'ok'}`}>
                   {judgeErrors.length} Internal Errors
@@ -1252,7 +1223,7 @@ export default function AdminControlRoom() {
               <div className="hud-panel-head">
                 <div>
                   <div className="hud-eyebrow">Audit Stream · Latest 50</div>
-                  <h2 className="hud-panel-title">Recent Activity Timeline</h2>
+                  <h2 className="hud-panel-title">Recent activity</h2>
                 </div>
                 <span className="hud-pill cyan">{activity.length} Events</span>
               </div>
@@ -1315,11 +1286,11 @@ export default function AdminControlRoom() {
           </section>
 
           {/* Announcement Composer with Live Preview & Character Counter */}
-          <section className="hud-panel" aria-label="Announcement composer">
+          <section className="hud-panel" id="organizer-broadcast" aria-label="Announcement composer">
             <div className="hud-panel-head">
               <div>
                 <div className="hud-eyebrow">Fleet Broadcast</div>
-                <h2 className="hud-panel-title">Announcement Composer</h2>
+                <h2 className="hud-panel-title">Send a broadcast</h2>
               </div>
               <span className={`hud-char-counter ${charTone}`}>{charCount} / 500 chars</span>
             </div>
@@ -1356,7 +1327,7 @@ export default function AdminControlRoom() {
 
               <div className="hud-announce-preview" aria-label="Message preview">
                 <div>
-                  <div className="hud-eyebrow">Live Team Bell Preview</div>
+                  <div className="hud-eyebrow">Team message preview</div>
                   <div className="hud-preview-bubble">
                     {announcementDraft.trim()
                       ? announcementDraft.trim()
@@ -1378,8 +1349,7 @@ export default function AdminControlRoom() {
               </div>
             </form>
           </section>
-        </main>
-      )}
+      </main>
 
       {/* Confirmation dialog for round & announcement actions */}
       <AnimatePresence>

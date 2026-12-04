@@ -1,6 +1,6 @@
 # Bug Hunt organizer panel API
 
-Build the browser UI under `/admin`, using the React draft at `Frontend/src/components/AdminControlRoom.jsx`. The page currently returns 404 until the UI is wired. Use relative `/api` URLs for admin calls so the browser goes through the Next.js proxy.
+Open `/admin` for the React organizer panel. It uses relative `/api` URLs so browser requests go through the Next.js proxy. See the [QA walkthrough](../README.md) to start a local rehearsal and sign in.
 
 ## Organizer session
 
@@ -19,11 +19,18 @@ Call `GET /api/admin/me` when the page opens. A 200 response contains `{"usernam
 | Read round | `GET /api/admin/rounds/current` | Returns `{roundNo,status,startedAt,endsAt,serverTime,pausedAt,intermissionEndsAt}`. |
 | Start, pause, resume | `POST /api/admin/rounds/{roundNo}/{action}` | Use `start`, `pause` or `resume`. Returns the updated round. |
 | Extend | `POST /api/admin/rounds/{roundNo}/extend` | Send `{minutes,expectedEndsAt}` with 1–60 minutes and the last deadline from the API. |
+| End a round | `POST /api/admin/rounds/{roundNo}/end` | Ends a running or paused round. Returns the current state, which is Round 2 intermission after ending Round 1, or `ended` after ending Round 2. Previously queued submissions still receive verdicts. |
+| Extend the break | `POST /api/admin/rounds/2/extend-break` | During intermission, send `{minutes,expectedEndsAt}` with 1–60 minutes and the current `intermissionEndsAt`. |
+| Start Round 2 early | `POST /api/admin/rounds/2/start` | After Round 1 closes, send `{"skipIntermission":true}` to start during the break. Round 2 needs questions loaded and still gets 60 minutes. |
 | List teams | `GET /api/admin/teams` | Returns rows with `id`, `name`, `language`, `codeVersion`, `sessionId` and `sessionExpiresAt`. Both session fields are null when no login is active. |
 | Release session | `POST /api/admin/teams/{teamId}/release-session` | Send `{sessionId,reason}` using the roster's session ID. Returns 204. Keeps the code, language, and progress. |
 | Replace a code | `POST /api/admin/teams/{teamId}/replace-code` | Send `{expectedVersion,reason}` using the roster's code version. Returns `{team,accessCode}`. Show the replacement once and offer private copy. |
 
 Confirm actions that affect the round clock or team access. On 409, refresh the relevant data and show the reason before retrying. Use server time for the countdown.
+
+A completed contest keeps the last round in `ended` and retains its scores, submissions, and audit history. Use a fresh QA rehearsal to return to Round 1.
+
+The roster's `disqualifiedAt` and `disqualifiedRoundNo` fields identify teams removed after two tab switches during active rounds. Player clients report through `POST /api/auth/tab-switch` with the team bearer token and `{roundNo, eventId}`. Generate a new 32-character lowercase hexadecimal event ID for each switch and reuse it on retries. The first switch returns `{status: "warned", tabSwitches: 1}`. The second returns `{status: "disqualified", tabSwitches: 2}`, revokes the session, and blocks further login. Login and `/api/me` include `tabSwitches: 1` for a warned team. Session release and access-code replacement preserve progress, warnings, and disqualification.
 
 ## Monitoring and announcements
 

@@ -23,6 +23,7 @@ export function createMockGame({ now, judgeDelayMs }) {
   }));
   const tokens = new Map();
   const teamTokens = new Map();
+  const tabSwitchReports = new Map();
   let nextId = 101;
 
   function login(teamName, accessCode) {
@@ -31,6 +32,7 @@ export function createMockGame({ now, judgeDelayMs }) {
     const team = teams.find(candidate =>
       candidate.name.toLowerCase() === name && candidate.accessCode === accessCode);
     if (!team) return;
+    if (team.disqualified) return { disqualified: true };
     if (teamTokens.has(team.id)) return { activeSession: true };
     const token = randomUUID();
     tokens.set(token, team);
@@ -60,6 +62,23 @@ export function createMockGame({ now, judgeDelayMs }) {
     roundNo: 1, status: active() ? 'running' : 'ended',
     startedAt: timestamp(startedAt), endsAt: timestamp(endsAt), serverTime: timestamp(now()),
   });
+
+  function reportTabSwitch(token, roundNo, eventId) {
+    const key = `${token}:${eventId}`;
+    if (tabSwitchReports.has(key)) return tabSwitchReports.get(key);
+    const team = tokens.get(token);
+    if (!team) return 'unauthorized';
+    if (!active() || roundNo !== 1 || !team.language) return 'inactive';
+    if (!team.tabSwitches) {
+      team.tabSwitches = 1;
+      tabSwitchReports.set(key, 'warned');
+      return 'warned';
+    }
+    team.disqualified = true;
+    tabSwitchReports.set(key, 'disqualified');
+    logout(token);
+    return 'disqualified';
+  }
 
   const progress = () => teams.map(team => ({
     teamId: team.id, teamName: team.name, cleared: team.solves.size, assigned: challenges.length,
@@ -130,7 +149,7 @@ export function createMockGame({ now, judgeDelayMs }) {
   }
 
   return {
-    login, logout,
+    login, logout, reportTabSwitch,
     teamForToken: token => tokens.get(token),
     selectLanguage,
     challenges,

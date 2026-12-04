@@ -3,88 +3,91 @@
 import { motion } from 'framer-motion';
 import { fmtRepairTime, fmtTime } from '@/lib/gameData';
 
-export default function LeaderboardScreen({ rows, teamId, teamName, roundNo, remainingSeconds, error }) {
+export default function LeaderboardScreen({ rows, teamId, teamName, round, remainingSeconds, error }) {
+  const isOwnTeam = (row) => teamId != null ? row.teamId === teamId : row.teamName === teamName;
+  const ownTeam = rows?.find(isOwnTeam);
+  const roundName = `Round ${String(round?.roundNo ?? 1).padStart(2, '0')}`;
+  const clockLabel = {
+    running: `${roundName} · Time left`, paused: `${roundName} · Paused`, intermission: 'Break · Time left',
+  }[round?.status];
+
   return (
     <motion.section
-      className="screen"
+      className="signal-standings"
       id="s-board"
-      aria-labelledby="t-board"
-      initial={{ opacity: 0, y: 14 }}
+      aria-labelledby="standings-title"
+      initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -12 }}
+      exit={{ opacity: 0, y: -10 }}
       transition={{ duration: 0.3, ease: 'easeOut' }}
     >
-      <div className="lb-top">
+      <header className="signal-standings-header">
         <div>
-          <div className="label">Live leaderboard</div>
-          <h1>Standings</h1>
-          <span className="live">Live</span>
+          <p className="signal-eyebrow">Bug Hunt leaderboard</p>
+          <h1 id="standings-title">Standings</h1>
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <div className="muted">Round {String(roundNo || 1).padStart(2, '0')} timer</div>
-          <div className={`timer ${remainingSeconds <= 300 ? 'low' : ''}`} id="boardTimer">
-            {fmtTime(remainingSeconds)}
+        {clockLabel && (
+          <div className="signal-standings-clock">
+            <span>{clockLabel}</span>
+            <strong className={remainingSeconds <= 300 ? 'low' : undefined} id="boardTimer">
+              {fmtTime(remainingSeconds)}
+            </strong>
           </div>
-        </div>
-      </div>
+        )}
+      </header>
 
-      {error ? (
-        <div className="admin-alert error" style={{ marginBottom: 14 }}>
-          Could not refresh standings: {error}
+      {ownTeam && (
+        <div className="signal-standings-team">
+          <div><span>Your team</span><strong>{ownTeam.teamName}</strong></div>
+          <div><span>Rank</span><strong>#{ownTeam.rank}</strong></div>
+          <div><span>Total points</span><strong>{ownTeam.totalPoints ?? 0}</strong></div>
         </div>
-      ) : null}
+      )}
 
-      <div className="card table-wrap">
-        <table>
+      {error && <p className="signal-standings-error" role="status">Could not refresh standings. {error}</p>}
+
+      <div className="signal-standings-scroll" role="region" aria-label="Leaderboard rankings" tabIndex={0}>
+        <table className="signal-standings-table" aria-label="Team scores by round">
           <thead>
             <tr>
-              <th>Rank</th>
-              <th>Team</th>
-              <th className="num">Round 01</th>
-              <th className="num">Round 02</th>
-              <th className="num">Total</th>
-              <th className="num">Solved</th>
-              <th className="num">Repair time</th>
+              <th scope="col">Rank</th>
+              <th scope="col">Team</th>
+              <th scope="col" className="score-total">Total</th>
+              <th scope="col">Round 01</th>
+              <th scope="col">Round 02</th>
+              <th scope="col">Solved</th>
+              <th scope="col">Repair time</th>
             </tr>
           </thead>
-          <tbody id="lbBody">
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="muted">
-                  No standings returned by the API yet.
-                </td>
-              </tr>
-            ) : (
-              rows.map((t, i) => {
-                const r = t.rank ?? i + 1;
-                const cls = r <= 3 ? `r${r}` : '';
-                const isMe =
-                  (teamId && t.teamId === teamId) || (teamName && t.teamName === teamName);
-
-                return (
-                  <motion.tr
-                    key={`${t.teamId ?? t.teamName}-${r}`}
-                    className={`${cls}${isMe ? ' me' : ''}`}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.04, duration: 0.24 }}
-                  >
-                    <td>
-                      <span className={`rank ${cls}`}>{r}</span>
-                      {r === 1 ? <span className="crown">TOP</span> : null}
-                    </td>
-                    <td>{t.teamName}</td>
-                    <td className="num">{t.round1Points ?? 0}</td>
-                    <td className="num">{t.round2Points ?? 0}</td>
-                    <td className="num">
-                      <strong>{t.totalPoints ?? 0}</strong>
-                    </td>
-                    <td className="num">{t.challengesSolved ?? 0}</td>
-                    <td className="num">{fmtRepairTime(t.repairTimeSeconds)}</td>
-                  </motion.tr>
-                );
-              })
+          <tbody>
+            {!rows?.length && (
+              <tr><td colSpan={7} className="signal-standings-empty">
+                {error ? 'Standings are temporarily unavailable.' : rows ? 'No teams are on the leaderboard yet.' : 'Loading standings…'}
+              </td></tr>
             )}
+            {rows?.map((row, index) => {
+              const rank = row.rank ?? index + 1;
+              const own = isOwnTeam(row);
+              const ranked = row.challengesSolved > 0 && rank <= 3;
+              return (
+                <motion.tr
+                  key={row.teamId ?? row.teamName}
+                  data-own-team={own || undefined}
+                  layout="position"
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ layout: { duration: 0.28 }, opacity: { delay: Math.min(index, 8) * 0.035 } }}
+                >
+                  <td><span className="signal-standings-rank" data-leading={ranked || undefined}>{rank}</span></td>
+                  <th scope="row">{row.teamName}{own && <span className="signal-standings-you">You</span>}</th>
+                  <td className="score-total">{row.totalPoints ?? 0}</td>
+                  <td>{row.round1Points ?? 0}</td>
+                  <td>{row.round2Points ?? 0}</td>
+                  <td>{row.challengesSolved ?? 0}</td>
+                  <td>{fmtRepairTime(row.repairTimeSeconds)}</td>
+                </motion.tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

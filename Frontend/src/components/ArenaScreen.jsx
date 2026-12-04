@@ -42,6 +42,7 @@ function formatVerdictStatus(status) {
 
 export default function ArenaScreen({
   roundNo,
+  driftSkyHost,
   roundStatus,
   remainingSeconds,
   oxy,
@@ -62,9 +63,6 @@ export default function ArenaScreen({
   cooldownSeconds,
   draftStatus,
   notice,
-  announcement,
-  hasUnreadAnnouncement,
-  onMarkAnnouncementRead,
   onSelectRoom,
   onSelectQuestion,
   onChangeCode,
@@ -119,6 +117,10 @@ export default function ArenaScreen({
   }, [onSelectRoom]);
 
   useEffect(() => {
+    if (isRepair) window.scrollTo({ top: 0 });
+  }, [isRepair]);
+
+  useEffect(() => {
     if (!showCourier || acceptedRoomIndex < 0 || shownVerdict.current === activeVerdict.id) return;
     sceneRef.current?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'nearest' });
     if (nextRoomIndex < 0) {
@@ -161,6 +163,7 @@ export default function ArenaScreen({
       const methodIdx = codeValue.search(/\b(request|choose|allocate|def\s+\w+|public\s+\w+)\s*\(/);
       if (methodIdx >= 0) targetIdx = methodIdx;
     }
+    if (targetIdx < 0) targetIdx = codeValue.search(/\S/);
     if (targetIdx < 0) return;
     editor.focus();
     const endIdx = codeValue.indexOf('\n', targetIdx);
@@ -179,23 +182,33 @@ export default function ArenaScreen({
       : '';
 
   const sampleTests = selectedDetail?.sampleTests || [];
-  const systemProgress = rooms.length ? 100 * rooms.filter(room => room.cleared).length / rooms.length : 0;
-  const meterValue = isRepair ? systemProgress : oxy;
 
   return (
     <motion.section
       className={`screen${isRepair ? ' courier-arena' : ''}`}
       id="s-arena"
-      aria-labelledby="t-arena"
+      aria-labelledby={isRepair ? 'drift-rescue-title' : 't-arena'}
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -12 }}
       transition={{ duration: 0.3, ease: 'easeOut' }}
     >
-      <div className="arena-head">
+      {isRepair ? (
+        <header className="drift-rescue-header">
+          <div>
+            <p className="signal-eyebrow">Round 2 · Ship repair</p>
+            <h1 id="drift-rescue-title">Drift Rescue</h1>
+            <p className="drift-rescue-intro">Repair the courier in 60 minutes. Each accepted fix moves you to the next system.</p>
+          </div>
+          <div className="drift-rescue-clock" role="timer" aria-label="Round time remaining">
+            <strong>{fmtTime(remainingSeconds)}</strong>
+            <span>{isPaused ? 'Paused' : 'Time remaining'}</span>
+          </div>
+        </header>
+      ) : <div className="arena-head">
         <div>
           <div className="label" id="roundLabel">
-            Round {String(roundNo || 1).padStart(2, '0')} · {isRepair ? 'Drift Rescue' : curRoom.name}
+            Round {String(roundNo || 1).padStart(2, '0')} · {curRoom.name}
             {isPaused ? ' · PAUSED' : ''}
           </div>
           <div className={`timer ${remainingSeconds <= 300 ? 'low' : ''}`} id="timer">
@@ -204,17 +217,16 @@ export default function ArenaScreen({
           <div className="muted">
             {isPaused ? 'Round paused by organizers' : 'Time left in this round'}
           </div>
-          {isRepair && <p className="muted">Read each repair brief, edit the supplied code, then submit it for judging.</p>}
         </div>
 
         <div className="stats">
           <div className="stat oxygen">
-            <div className="k">{isRepair ? 'Systems online' : 'Oxygen'}</div>
+            <div className="k">Oxygen</div>
             <div className="bar" aria-hidden="true">
-              <div id="oxyBar" style={{ width: `${meterValue}%` }} />
+              <div id="oxyBar" style={{ width: `${oxy}%` }} />
             </div>
             <div className="v" id="oxyVal">
-              {Math.round(meterValue)}%
+              {Math.round(oxy)}%
             </div>
           </div>
           <div className="stat">
@@ -244,39 +256,17 @@ export default function ArenaScreen({
             </motion.div>
           </div>
         </div>
-      </div>
+      </div>}
+
+      {!isPaused && roundStatus === 'running' && (
+        <p className="signal-arena-rule">Keep this tab visible during the round. The first switch earns a warning. The second disqualifies your team.</p>
+      )}
 
       {isPaused && (
         <div className="admin-alert error" style={{ marginBottom: 14 }}>
           Round is paused. You may continue editing your draft, but Submit is disabled until organizers resume.
         </div>
       )}
-
-      <AnimatePresence>
-        {hasUnreadAnnouncement && announcement && (
-          <motion.div
-            key={announcement.id}
-            className="arena-announcement-banner"
-            role="status"
-            aria-live="polite"
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-          >
-            <div className="arena-announcement-body">
-              <span className="arena-announcement-badge">Broadcast</span>
-              <span className="arena-announcement-text">{announcement.message}</span>
-            </div>
-            <button
-              type="button"
-              className="signal-bell-read-btn"
-              onClick={() => onMarkAnnouncementRead?.()}
-            >
-              Mark as read
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       <div className="split">
         <div className="card" id="editorCard">
@@ -339,13 +329,13 @@ export default function ArenaScreen({
               </button>
             </div>}
 
-            <div
+            {!isRepair && <div
               className="lang-locked-pill"
               title="Language locked before round start"
               aria-label={`Locked language: ${langInfo.name}`}
             >
               🔒 {langInfo.name}
-            </div>
+            </div>}
           </div>
 
           {(!isRepair || roomChallenges.length > 1) && <div className="qnav" id="chips" style={{ marginBottom: 8 }}>
@@ -374,24 +364,45 @@ export default function ArenaScreen({
             <AnimatePresence mode="wait">
               <motion.div
                 key={curSummary.id}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
+                initial={{ opacity: 0, x: isRepair && !reduceMotion ? 24 : 0, y: isRepair ? 0 : 6 }}
+                animate={{ opacity: 1, x: 0, y: 0 }}
+                exit={{ opacity: 0, x: isRepair && !reduceMotion ? -16 : 0, y: isRepair ? 0 : -6 }}
                 transition={{ duration: 0.18 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                {isRepair && <p className="drift-repair-level">Repair {currentRoomIndex + 1} of {rooms.length} · {curRoom.name}</p>}
+                <div className={isRepair ? 'drift-repair-title' : undefined} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                   <h2 id="qTitle" style={{ marginBottom: 4 }}>
                     {selectedDetail?.title || curSummary.title}
                   </h2>
-                  <span className="muted" style={{ fontFamily: 'var(--mono)', fontSize: '0.8rem' }}>
+                  {!isRepair && <span className="muted" style={{ fontFamily: 'var(--mono)', fontSize: '0.8rem' }}>
                     {curSummary.difficulty ? `${curSummary.difficulty} · ` : ''}
                     {curSummary.points ?? 0} pts
-                  </span>
+                  </span>}
                 </div>
                 <p className="prompt" id="qPrompt">
                   {selectedDetail?.story || selectedDetail?.expectedBehavior || 'Fix the bug in this code and submit.'}
                 </p>
-                {selectedDetail?.story && selectedDetail?.expectedBehavior ? (
+                {isRepair && (
+                  <div className="drift-repair-guide">
+                    <h3>What to do</h3>
+                    <ol>
+                      <li>{selectedDetail?.expectedBehavior || 'Find and fix the fault in the supplied code.'}</li>
+                      <li>Check the public example, then submit your repair.</li>
+                    </ol>
+                  </div>
+                )}
+                {isRepair && sampleTests[0] && (
+                  <>
+                    <p className="drift-repair-example">
+                      <strong>Example</strong> <code>{sampleTests[0].input}</code> → <code>{sampleTests[0].expectedOutput}</code>
+                    </p>
+                    <details className="drift-repair-hint">
+                      <summary>Show a hint</summary>
+                      <p>Trace the starter code with the example input. Find the first place its result differs from what the repair brief expects.</p>
+                    </details>
+                  </>
+                )}
+                {!isRepair && selectedDetail?.story && selectedDetail?.expectedBehavior ? (
                   <p className="prompt" style={{ marginTop: 0, color: 'var(--accent-2)' }}>
                     <strong>Expected:</strong> {selectedDetail.expectedBehavior}
                   </p>
@@ -402,6 +413,14 @@ export default function ArenaScreen({
             <p className="muted">Waiting for round challenges…</p>
           )}
 
+          {isRepair && (
+            <div className="drift-editor-head">
+              <span>{({ cpp: 'main.cpp', java: 'Main.java', python: 'main.py' })[lang] || 'Repair code'} · {langInfo.name}</span>
+              <button type="button" className="secondary-btn" disabled={!curSummary || loadingDetail} onClick={handleJumpToRepair}>
+                Jump to repair
+              </button>
+            </div>
+          )}
           <div className={`editor-wrap${isRepair ? ' courier-editor' : ''}`}>
             <div className="gutter" ref={gutterRef} id="gutter" aria-hidden="true">
               {linesText}
@@ -435,17 +454,6 @@ export default function ArenaScreen({
               >
                 Reset code
               </motion.button>
-              {isRepair && (
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  className="secondary-btn"
-                  type="button"
-                  disabled={!curSummary || loadingDetail}
-                  onClick={handleJumpToRepair}
-                >
-                  Jump to repair
-                </motion.button>
-              )}
             </div>
             <div className="action-right">
               {draftStatus ? (
@@ -459,7 +467,8 @@ export default function ArenaScreen({
                 className="primary submit-btn"
                 id="submitBtn"
                 type="button"
-                disabled={!curSummary || loadingDetail || isPaused || isJudging || cooldownSeconds > 0 || (isRepair && isSolved)}
+                disabled={!curSummary || loadingDetail || roundStatus !== 'running' || remainingSeconds <= 0 ||
+                  isJudging || cooldownSeconds > 0 || (isRepair && isSolved)}
                 onClick={onSubmit}
               >
                 {cooldownSeconds > 0
@@ -468,7 +477,7 @@ export default function ArenaScreen({
                   ? formatVerdictStatus(activeVerdict?.status || 'queued')
                   : isSolved
                   ? 'Solved ✓'
-                  : 'Submit fix'}
+                  : isRepair ? 'Submit repair' : 'Submit fix'}
               </motion.button>
             </div>
           </div>
@@ -503,10 +512,10 @@ export default function ArenaScreen({
               </motion.div>
             )}
 
-            {sampleTests.map((st, idx) => (
+            {sampleTests.slice(isRepair ? 1 : 0).map((st, idx) => (
               <div className="test" key={idx}>
                 <span style={{ fontFamily: 'var(--mono)', fontSize: '0.82rem' }}>
-                  Sample {idx + 1} · Input: <code>{st.input}</code> → Output: <code>{st.expectedOutput}</code>
+                  Sample {idx + (isRepair ? 2 : 1)} · Input: <code>{st.input}</code> → Output: <code>{st.expectedOutput}</code>
                 </span>
                 <span className="tag">Sample</span>
               </div>
@@ -607,6 +616,7 @@ export default function ArenaScreen({
         {showCourier ? (
           <div className="courier-side" ref={sceneRef}>
             <CourierPanel
+              skyHost={driftSkyHost}
               rooms={rooms}
               currentRoomIndex={currentRoomIndex}
               onSelectRoom={(index) => onSelectRoom(index, 0)}

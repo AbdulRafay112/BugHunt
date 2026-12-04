@@ -18,7 +18,9 @@ export function createSubmissionController(game) {
       if (!validateCode(res, code)) return;
       if (!code.trim()) return error(res, 400, 'validation_error', 'Enter code before submitting.');
 
-      const { attempt, duplicate, ended, retryAfterSeconds } = await game.queueSubmission(team, challenge, code, idempotencyKey);
+      const { attempt, duplicate, ended, disqualified, retryAfterSeconds } =
+        await game.queueSubmission(team, challenge, code, idempotencyKey);
+      if (disqualified) return error(res, 403, 'team_disqualified', 'Your team cannot submit after switching tabs.');
       if (ended) return error(res, 403, 'round_not_running', 'The round is not running.');
       if (retryAfterSeconds > 0) {
         res.set('Retry-After', String(retryAfterSeconds));

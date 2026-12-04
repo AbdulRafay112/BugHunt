@@ -16,7 +16,8 @@ export function createTeamRecovery(pool) {
   return {
     async organizerTeams() {
       const { rows } = await pool.query(`
-        SELECT ${teamColumns}, s.session_id AS "sessionId", s.expires_at AS "sessionExpiresAt"
+        SELECT ${teamColumns}, s.session_id AS "sessionId", s.expires_at AS "sessionExpiresAt",
+          disqualified_at AS "disqualifiedAt", disqualified_round_id AS "disqualifiedRoundNo"
         FROM bughunt_team LEFT JOIN bughunt_session s ON s.team_id = bughunt_team.id AND s.expires_at > now()
         ORDER BY lower(name), id`);
       return rows;
