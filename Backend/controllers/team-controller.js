@@ -6,11 +6,11 @@ const bearerToken = req => req.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[
 export function createTeamController(game) {
   return {
     async login(req, res) {
-      const { teamName, accessCode } = req.body ?? {};
+      const { teamName, accessCode } = req.teamCredentials;
       const session = await game.login(teamName, accessCode);
       if (!session) return error(res, 401, 'unauthorized', 'Check your team name and access code.');
       if (session.disqualified) {
-        return error(res, 403, 'team_disqualified', 'Your team was disqualified for switching tabs and cannot re-enter this competition.');
+        return error(res, 403, 'team_disqualified', 'Your team is disqualified. Contact an organizer if you need a review.');
       }
       if (session.activeSession) {
         return error(res, 409, 'team_session_active',
@@ -48,6 +48,7 @@ export function createTeamController(game) {
     },
 
     me(req, res) {
+      res.set('Cache-Control', 'no-store');
       return res.json(teamView(req.team));
     },
 

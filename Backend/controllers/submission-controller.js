@@ -1,5 +1,6 @@
 import { error, validateCode } from '../http.js';
 import { receiptView, submissionView } from '../views/api-view.js';
+import { repairLocked } from '../models/competition-rules.js';
 
 export function createSubmissionController(game) {
   return {
@@ -14,13 +15,16 @@ export function createSubmissionController(game) {
       if (round.status !== 'running') return error(res, 403, 'round_not_running', 'The round is not running.');
       const challenge = game.challenges.find(item => item.id === challengeId && (item.roundId ?? 1) === round.roundNo);
       if (!challenge) return error(res, 404, 'not_found', 'Challenge not found.');
+      if (challenge.roundId === 2 && repairLocked(game.challenges, await game.solvedChallenges(team), challenge)) {
+        return error(res, 403, 'sector_locked', 'Finish the previous repair to unlock this sector.');
+      }
       if (language !== team.language) return error(res, 400, 'validation_error', 'Use the language your team selected.');
       if (!validateCode(res, code)) return;
       if (!code.trim()) return error(res, 400, 'validation_error', 'Enter code before submitting.');
 
       const { attempt, duplicate, ended, disqualified, retryAfterSeconds } =
         await game.queueSubmission(team, challenge, code, idempotencyKey);
-      if (disqualified) return error(res, 403, 'team_disqualified', 'Your team cannot submit after switching tabs.');
+      if (disqualified) return error(res, 403, 'team_disqualified', 'Your team cannot submit after disqualification.');
       if (ended) return error(res, 403, 'round_not_running', 'The round is not running.');
       if (retryAfterSeconds > 0) {
         res.set('Retry-After', String(retryAfterSeconds));

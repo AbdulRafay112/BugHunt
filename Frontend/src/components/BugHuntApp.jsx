@@ -13,16 +13,18 @@ import SpaceBackdrop from './SpaceBackdrop';
 import TopBar from './TopBar';
 import SignalCheckIn from './SignalCheckIn';
 import RoundOneComplete from './RoundOneComplete';
+import RoundTwoComplete from './RoundTwoComplete';
 import ArenaScreen from './ArenaScreen';
 import LeaderboardScreen from './LeaderboardScreen';
 import ConfettiBurst from './ConfettiBurst';
 import SignalNotice from './SignalNotice';
 
-const SESSION_KEY = 'bughunt.session.v2';
-const PENDING_TAB_SWITCH_KEY = 'bughunt.pendingTabSwitch.v2';
+const LEGACY_SESSION_KEY = 'bughunt.session.v2';
+const SIGN_OUT_KEY = 'bughunt.signedOut';
+const PENDING_TAB_SWITCH_KEY = 'bughunt.pendingTabSwitch.v3';
 const DISQUALIFICATION_KEY = 'bughunt.disqualification';
-const PENDING_SUB_KEY = 'bughunt.pendingSubmission.v2';
-const LOCAL_DRAFTS_KEY = 'bughunt.localDrafts.v2';
+const PENDING_SUB_KEY = 'bughunt.pendingSubmission.v3';
+const LOCAL_DRAFTS_KEY = 'bughunt.localDrafts.v3';
 const PALETTE_KEY = 'bughunt.palette';
 const READ_ANNOUNCEMENT_KEY = 'bughunt.readAnnouncementId';
 const palettes = [
@@ -51,6 +53,7 @@ export default function BugHuntApp() {
   const [loggingOut, setLoggingOut] = useState(false);
   const palette = 'ice';
   const sessionRef = useRef(null);
+  const legacySessionRef = useRef(null);
 
   const [roundState, setRoundState] = useState(null);
   const [tabSwitchPending, setTabSwitchPending] = useState(false);
@@ -59,6 +62,8 @@ export default function BugHuntApp() {
   const tabSwitchInFlightRef = useRef(false);
   const [driftSkyHost, setDriftSkyHost] = useState(null);
   const [roundOneHandoff, setRoundOneHandoff] = useState(false);
+  const roundOneSignals = useRef(null);
+  const roundTwoRooms = useRef([]);
   const [roundError, setRoundError] = useState('');
   const [serverClock, setServerClock] = useState(null);
   const [remaining, setRemaining] = useState(ROUND_SECONDS);
@@ -106,7 +111,7 @@ export default function BugHuntApp() {
   const roundRequestSequence = useRef(0);
   const latestRoundResponse = useRef(0);
 
-  const rooms = useMemo(() => buildRoomsFromChallenges(challenges), [challenges]);
+  const rooms = useMemo(() => buildRoomsFromChallenges(challenges, roundState?.roundNo), [challenges, roundState?.roundNo]);
   const curRoom = rooms[roomIndex] || null;
   const curChallenge = curRoom?.challenges?.[qIdx] || null;
 
@@ -121,6 +126,7 @@ export default function BugHuntApp() {
   const signOut = useCallback(
     (reasonMsg) => {
       sessionRef.current = null;
+      if (window.history.state?.bugHuntWaitingRoom) window.history.back();
       tabSwitchRef.current = [];
       setTabSwitchPending(false);
       setToken(null);
@@ -135,6 +141,8 @@ export default function BugHuntApp() {
       setRoundState(null);
       setServerClock(null);
       setRoundOneHandoff(false);
+      roundOneSignals.current = null;
+      roundTwoRooms.current = [];
       setChallenges([]);
       setSelectedDetail(null);
       setActiveVerdict(null);
@@ -149,9 +157,9 @@ export default function BugHuntApp() {
       if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
       try {
-        localStorage.removeItem(SESSION_KEY);
         localStorage.removeItem(PENDING_TAB_SWITCH_KEY);
         localStorage.removeItem(PENDING_SUB_KEY);
+        localStorage.removeItem(LOCAL_DRAFTS_KEY);
       } catch {}
       if (reasonMsg) showPopup(reasonMsg);
     },
@@ -175,7 +183,7 @@ export default function BugHuntApp() {
           const result = await teamApi.reportTabSwitch(report.token, report.roundNo, report.eventId);
           if (sessionRef.current !== report.token) return;
           if (result.status === 'disqualified') {
-            showDisqualification('Your team switched tabs twice during active rounds and cannot re-enter this competition.');
+            showDisqualification('Your team was disqualified after two tab switches. Contact an organizer if you need a review.');
             return;
           }
           setTeam((current) => current && { ...current, tabSwitches: result.tabSwitches });
@@ -201,7 +209,10 @@ export default function BugHuntApp() {
     setLoggingOut(true);
     try {
       await teamApi.logout(token);
-      if (sessionRef.current === token) signOut();
+      if (sessionRef.current === token) {
+        try { localStorage.setItem(SIGN_OUT_KEY, token); } catch {}
+        signOut();
+      }
     } catch {
       showPopup('Could not confirm sign-out. Please try again before switching devices.');
     } finally {
@@ -248,38 +259,49 @@ export default function BugHuntApp() {
     [showDisqualification, signOut, showPopup, token]
   );
 
-  // Restore session on mount & verify via GET /me
+  // Recover identity from the server. Browser storage only holds non-authorizing recovery data.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        const legacy = localStorage.getItem(LEGACY_SESSION_KEY);
+        if (legacy) legacySessionRef.current = JSON.parse(legacy)?.token;
         setDisqualification(localStorage.getItem(DISQUALIFICATION_KEY) || '');
-        const raw = localStorage.getItem(SESSION_KEY);
-        if (!raw) return;
-        const saved = JSON.parse(raw);
-        if (!saved?.token) return;
-        sessionRef.current = saved.token;
+      } catch {}
+      try {
+        localStorage.removeItem(LEGACY_SESSION_KEY);
+        localStorage.removeItem('bughunt.pendingTabSwitch.v2');
+      } catch {}
+      try {
+        const { team: me, sessionKey } = await teamApi.session();
+        if (cancelled || !sessionKey || !me) return;
+        legacySessionRef.current = null;
+        sessionRef.current = sessionKey;
         try {
           const pending = JSON.parse(localStorage.getItem(PENDING_TAB_SWITCH_KEY));
           tabSwitchRef.current = Array.isArray(pending) ? pending.filter(report =>
-            report?.token === saved.token && [1, 2].includes(report.roundNo) &&
+            report?.token === sessionKey && [1, 2].includes(report.roundNo) &&
             typeof report.eventId === 'string' && /^[a-f0-9]{32}$/.test(report.eventId)) : [];
         } catch {}
         if (tabSwitchRef.current.length) {
           setTabSwitchPending(true);
           await verifyTabSwitch();
         }
-        if (cancelled || sessionRef.current !== saved.token) return;
-        const me = await teamApi.me(saved.token);
-        if (cancelled || sessionRef.current !== saved.token) return;
-        setToken(saved.token);
-        setTeam(me);
-        localStorage.setItem(SESSION_KEY, JSON.stringify({ token: saved.token, team: me }));
+        if (cancelled || sessionRef.current !== sessionKey) return;
+        const currentTeam = await teamApi.me(sessionKey);
+        if (cancelled || sessionRef.current !== sessionKey) return;
+        setToken(sessionKey);
+        setTeam(currentTeam);
         setScreen((cur) => (cur === 's-login' ? 's-waiting' : cur));
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401 && !tabSwitchRef.current.length) {
-          signOut();
+          const legacyToken = legacySessionRef.current;
+          legacySessionRef.current = null;
+          if (/^[A-Za-z0-9_-]{43}$/.test(legacyToken ?? '')) {
+            await teamApi.endLegacySession(legacyToken).catch(() => {});
+          }
+          if (!cancelled) signOut();
         } else {
           showPopup('Could not restore your session. Refresh to reconnect.');
         }
@@ -288,7 +310,7 @@ export default function BugHuntApp() {
       }
     })();
     function syncStorage(event) {
-      if (event.key === SESSION_KEY && !event.newValue && sessionRef.current) signOut();
+      if (event.key === SIGN_OUT_KEY && event.newValue === sessionRef.current) signOut();
     }
     window.addEventListener('storage', syncStorage);
     return () => {
@@ -297,7 +319,19 @@ export default function BugHuntApp() {
     };
   }, [signOut, showPopup, verifyTabSwitch]);
 
-  const announcementStorageKey = team?.id ? `${READ_ANNOUNCEMENT_KEY}.${team.id}` : null;
+  useEffect(() => {
+    if (!token || screen !== 's-waiting' || roundState?.status === 'ended') return;
+    function guardWaitingRoom() {
+      if (sessionRef.current === token && !window.history.state?.bugHuntWaitingRoom) {
+        window.history.pushState({ ...window.history.state, bugHuntWaitingRoom: true }, '', window.location.href);
+      }
+    }
+    guardWaitingRoom();
+    window.addEventListener('popstate', guardWaitingRoom);
+    return () => window.removeEventListener('popstate', guardWaitingRoom);
+  }, [token, screen, roundState?.status]);
+
+  const announcementStorageKey = token ? `${READ_ANNOUNCEMENT_KEY}.${token}` : null;
   const announcementKey = announcement ? `${announcement.id}:${announcement.createdAt}` : null;
 
   useEffect(() => {
@@ -330,13 +364,21 @@ export default function BugHuntApp() {
   );
 
   const fetchChallenges = useCallback(
-    async (tok) => {
+    async (tok, roundNo, selectFirstRepair = false) => {
       if (!tok) return;
       try {
         const list = await teamApi.challenges(tok);
         if (Array.isArray(list) && sessionRef.current === tok) {
           setChallenges(list);
-          const nextRooms = buildRoomsFromChallenges(list);
+          if (roundNo === 1) roundOneSignals.current = {
+            recovered: list.filter(challenge => challenge.status === 'solved').length, total: list.length,
+          };
+          const nextRooms = buildRoomsFromChallenges(list, roundNo);
+          if (roundNo === 2 && nextRooms.length) roundTwoRooms.current = nextRooms;
+          if (roundNo === 2 && selectFirstRepair) {
+            setRoomIndex(Math.max(0, nextRooms.findIndex(room => !room.cleared && !room.locked)));
+            setQIdx(0);
+          }
           const newlyCleared = nextRooms.filter(
             (r) => r.cleared && !prevClearedRoomsRef.current.has(r.name)
           );
@@ -388,7 +430,7 @@ export default function BugHuntApp() {
         const prevKey = prevRoundKeyRef.current;
         prevRoundKeyRef.current = key;
         if (r?.roundNo === 2 && ['1:running', '1:paused'].includes(prevKey)) {
-          setRoundOneHandoff(true);
+          setRoundOneHandoff(roundOneSignals.current ?? {});
         }
 
         if (r?.status === 'running' || r?.status === 'paused') {
@@ -397,7 +439,7 @@ export default function BugHuntApp() {
               setRoomIndex(0);
               setQIdx(0);
             }
-            await Promise.all([fetchChallenges(tok), fetchSummary(tok)]);
+            await Promise.all([fetchChallenges(tok, r.roundNo, true), fetchSummary(tok)]);
             if (sessionRef.current !== tok || prevRoundKeyRef.current !== key) return;
             setScreen((cur) => (cur === 's-waiting' || cur === 's-login' ? 's-arena' : cur));
           }
@@ -623,7 +665,7 @@ export default function BugHuntApp() {
             try {
               const rawFallback = localStorage.getItem(LOCAL_DRAFTS_KEY);
               const parsed = rawFallback ? JSON.parse(rawFallback) : {};
-              const key = `${team?.id}:${activeChallengeId}:${activeLang}`;
+              const key = `${token}:${activeChallengeId}:${activeLang}`;
               if (typeof parsed[key] === 'string') {
                 loadedCode = parsed[key];
               }
@@ -686,10 +728,10 @@ export default function BugHuntApp() {
                 ? `Accepted! +${verdict.pointsAwarded} points awarded.`
                 : 'Accepted!'
             );
-            await Promise.all([fetchChallenges(tok), fetchSummary(tok), fetchLeaderboard(tok)]);
+            await Promise.all([fetchChallenges(tok, roundState?.roundNo), fetchSummary(tok), fetchLeaderboard(tok)]);
           } else if (verdict.status === 'internal_error') {
-            setNotice('Judging was temporarily unavailable. No wrong-attempt penalty.');
-            showPopup('Judging was temporarily unavailable. No penalty was applied.');
+            setNotice('Judging was temporarily unavailable. Your code is saved, and organizers can retry this receipt. No wrong-attempt penalty was applied.');
+            showPopup('The judge is unavailable. Your submission is saved.');
           } else {
             await fetchSummary(tok);
             showPopup(`Verdict: ${verdict.status.replace('_', ' ')}. Check your code and try again.`);
@@ -713,7 +755,7 @@ export default function BugHuntApp() {
 
       step();
     },
-    [fetchChallenges, fetchLeaderboard, fetchSummary, handleTeamApiError, showPopup]
+    [fetchChallenges, fetchLeaderboard, fetchSummary, handleTeamApiError, roundState?.roundNo, showPopup]
   );
 
   useEffect(() => {
@@ -722,7 +764,7 @@ export default function BugHuntApp() {
       const raw = localStorage.getItem(PENDING_SUB_KEY);
       if (!raw) return;
       const pending = JSON.parse(raw);
-      if (pending?.submissionId) {
+      if (pending?.sessionKey === token && pending.submissionId) {
         setSubmitting(true);
         setActiveVerdict({ id: pending.submissionId, status: 'queued' });
         pollVerdict(token, pending.submissionId);
@@ -739,7 +781,7 @@ export default function BugHuntApp() {
       if (err instanceof ApiError && err.code === 'team_disqualified') showDisqualification(err.message);
       throw err;
     }
-    const nextToken = res.token;
+    const nextToken = res.sessionKey;
     const nextTeam = res.team;
     sessionRef.current = nextToken;
     setToken(nextToken);
@@ -749,7 +791,6 @@ export default function BugHuntApp() {
     try {
       localStorage.setItem('bughunt.role', 'team');
       localStorage.removeItem(DISQUALIFICATION_KEY);
-      localStorage.setItem(SESSION_KEY, JSON.stringify({ token: nextToken, team: nextTeam }));
     } catch {}
     window.scrollTo({ top: 0 });
   }
@@ -760,9 +801,6 @@ export default function BugHuntApp() {
       const updatedTeam = await teamApi.setLanguage(token, chosenLang);
       if (sessionRef.current !== token) return;
       setTeam(updatedTeam);
-      try {
-        localStorage.setItem(SESSION_KEY, JSON.stringify({ token, team: updatedTeam }));
-      } catch {}
       const info = LANGUAGE_MAP[updatedTeam.language || chosenLang];
       showPopup(`${info?.name || chosenLang} locked in.`, 'info');
     } catch (err) {
@@ -770,9 +808,6 @@ export default function BugHuntApp() {
         const me = await teamApi.me(token);
         if (sessionRef.current !== token) return;
         setTeam(me);
-        try {
-          localStorage.setItem(SESSION_KEY, JSON.stringify({ token, team: me }));
-        } catch {}
         return;
       }
       throw err;
@@ -824,7 +859,7 @@ export default function BugHuntApp() {
     setCodeValue(nextCode);
     if (!token || !curChallenge || !team?.language) return;
 
-    const draftKey = `${team.id}:${curChallenge.id}:${team.language}`;
+    const draftKey = `${token}:${curChallenge.id}:${team.language}`;
     try {
       const raw = localStorage.getItem(LOCAL_DRAFTS_KEY);
       const map = raw ? JSON.parse(raw) : {};
@@ -865,7 +900,7 @@ export default function BugHuntApp() {
       try {
         const raw = localStorage.getItem(LOCAL_DRAFTS_KEY);
         const map = raw ? JSON.parse(raw) : {};
-        delete map[`${team.id}:${curChallenge.id}:${team.language}`];
+        delete map[`${token}:${curChallenge.id}:${team.language}`];
         localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(map));
       } catch {}
     } catch (err) {
@@ -889,7 +924,7 @@ export default function BugHuntApp() {
       const existingRaw = localStorage.getItem(PENDING_SUB_KEY);
       const existing = existingRaw ? JSON.parse(existingRaw) : null;
       if (
-        existing &&
+        existing?.sessionKey === token &&
         !existing.submissionId &&
         existing.challengeId === curChallenge.id &&
         existing.language === team.language &&
@@ -908,13 +943,13 @@ export default function BugHuntApp() {
         idempotencyKey: makeIdempotencyKey(),
       };
       try {
-        localStorage.setItem(PENDING_SUB_KEY, JSON.stringify(payload));
+        localStorage.setItem(PENDING_SUB_KEY, JSON.stringify({ ...payload, sessionKey: token }));
       } catch {}
     }
 
     setSubmitting(true);
     setNotice('');
-    setActiveVerdict({ id: 'pending', status: 'queued' });
+    setActiveVerdict({ id: 'pending', challengeId: payload.challengeId, status: 'queued' });
 
     try {
       const receipt = await teamApi.submit(token, payload);
@@ -922,10 +957,10 @@ export default function BugHuntApp() {
       try {
         localStorage.setItem(
           PENDING_SUB_KEY,
-          JSON.stringify({ ...payload, submissionId: receipt.submissionId })
+          JSON.stringify({ ...payload, sessionKey: token, submissionId: receipt.submissionId })
         );
       } catch {}
-      setActiveVerdict({ id: receipt.submissionId, status: receipt.status || 'queued' });
+      setActiveVerdict({ id: receipt.submissionId, challengeId: payload.challengeId, status: receipt.status || 'queued' });
       pollVerdict(token, receipt.submissionId);
     } catch (err) {
       setSubmitting(false);
@@ -951,6 +986,7 @@ export default function BugHuntApp() {
     announcementKey && announcementKey !== readAnnouncementKey
   );
   const inDriftRescue = !roundOneHandoff && screen === 's-arena' && roundState?.roundNo === 2;
+  const showMissionFinale = team?.language && screen === 's-waiting' && roundState?.roundNo === 2 && roundState.status === 'ended';
   const waitingLocked = roundState?.roundNo === 2 || ['running', 'paused', 'ended'].includes(roundState?.status);
 
   return (
@@ -959,7 +995,8 @@ export default function BugHuntApp() {
       data-drift-rescue={inDriftRescue}>
       {inDriftRescue
         ? <div className="drift-rescue-sky" ref={setDriftSkyHost} aria-hidden="true" />
-        : screen !== 's-login' && screen !== 's-waiting' && <SpaceBackdrop isGame />}
+        : (showMissionFinale || (screen !== 's-login' && screen !== 's-waiting')) &&
+          <SpaceBackdrop isGame starsOnly={showMissionFinale || screen === 's-arena'} />}
       <ConfettiBurst burstKey={burstKey} />
 
       <div className="signal-intro" aria-hidden="true">
@@ -1004,9 +1041,11 @@ export default function BugHuntApp() {
             </section>
           ) : <AnimatePresence mode="wait">
             {roundOneHandoff && (
-              <RoundOneComplete key="round-one-complete" onVisibilityChange={setRoundOneHandoff} />
+              <RoundOneComplete key="round-one-complete" signals={roundOneHandoff} onVisibilityChange={setRoundOneHandoff} />
             )}
-            {!roundOneHandoff && (screen === 's-login' || screen === 's-waiting') && (
+            {!roundOneHandoff && showMissionFinale && <RoundTwoComplete key="round-two-complete"
+              rooms={roundTwoRooms.current} onViewStandings={() => handleSelectTab('s-board')} />}
+            {!roundOneHandoff && !showMissionFinale && (screen === 's-login' || screen === 's-waiting') && (
               <SignalCheckIn
                 key="check-in"
                 team={team}

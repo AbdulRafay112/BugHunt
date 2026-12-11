@@ -128,13 +128,13 @@
       "room": "Engine",
       "title": "Thruster Sum",
       "difficulty": "easy",
-      "points": 10,
+      "points": 1,
       "story": "This sample problem verifies the rehearsal data loads.",
       "expectedBehavior": "Read two integers and print their sum.",
       "starter": {
         "python": "a, b = map(int, input().split())\nprint(a * b)",
-        "cpp": "#include <iostream>\nint main() { int a, b; std::cin >> a >> b; std::cout << a * b; }",
-        "java": "import java.util.Scanner;\nclass Main { public static void main(String[] args) { Scanner s = new Scanner(System.in); System.out.println(s.nextInt() * s.nextInt()); } }"
+        "cpp": "#include <iostream>\n\nint main() {\n    int a, b;\n    std::cin >> a >> b;\n    std::cout << a * b;\n}",
+        "java": "import java.util.Scanner;\n\nclass Main {\n    public static void main(String[] args) {\n        Scanner input = new Scanner(System.in);\n        int first = input.nextInt();\n        int second = input.nextInt();\n        System.out.println(first * second);\n    }\n}"
       },
       "tests": [
         {
@@ -153,13 +153,13 @@
       "room": "Navigation",
       "title": "Correct the Heading",
       "difficulty": "easy",
-      "points": 10,
+      "points": 5,
       "story": "The navigation computer subtracts its correction. Repair it so the ship can follow the new heading. This question is for QA rehearsals.",
       "expectedBehavior": "Read the heading and its signed correction. Print their sum.",
       "starter": {
         "python": "def corrected_heading(heading, correction):\n    return heading - correction\n\nheading, correction = map(int, input().split())\nprint(corrected_heading(heading, correction))",
-        "cpp": "#include <iostream>\nint correctedHeading(int heading, int correction) { return heading - correction; }\nint main() { int heading, correction; std::cin >> heading >> correction; std::cout << correctedHeading(heading, correction) << '\\n'; }",
-        "java": "import java.util.Scanner;\nclass Main {\n    static int correctedHeading(int heading, int correction) { return heading - correction; }\n    public static void main(String[] args) {\n        Scanner input = new Scanner(System.in);\n        System.out.println(correctedHeading(input.nextInt(), input.nextInt()));\n    }\n}"
+        "cpp": "#include <iostream>\n\nint correctedHeading(int heading, int correction) {\n    return heading - correction;\n}\n\nint main() {\n    int heading, correction;\n    std::cin >> heading >> correction;\n    std::cout << correctedHeading(heading, correction) << '\\n';\n}",
+        "java": "import java.util.Scanner;\n\nclass Main {\n    static int correctedHeading(int heading, int correction) {\n        return heading - correction;\n    }\n\n    public static void main(String[] args) {\n        Scanner input = new Scanner(System.in);\n        System.out.println(correctedHeading(input.nextInt(), input.nextInt()));\n    }\n}"
       },
       "tests": [
         { "input": "45 15\n", "expectedOutput": "60\n" },

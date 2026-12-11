@@ -6,7 +6,7 @@ Connect the frontend to this flow first.
 
 ```text
 Sign in → choose one language → wait for organizers → Round 1 (60 min)
-    → break (15 min) → wait for Round 2 → Round 2 (60 min) → results
+    → break (15 min) → wait for Round 2 → Round 2 (75 min) → results
 
 Within either round: pick a room → edit or restore a draft → submit → check the verdict
 ```
@@ -31,7 +31,9 @@ On success, it returns a token and the team:
 { "token": "<team token>", "team": { "id": 1, "name": "QA Team 01", "language": null } }
 ```
 
-Send `Content-Type: application/json` with JSON bodies and `Authorization: Bearer <team token>` on team requests. For an unknown team or wrong code, expect `401` and ask the tester to check their credentials. Registration happens on the main event portal. The backend looks up the team in its database and checks the submitted code against its stored hash. An empty roster means every sign-in is rejected.
+Send `Content-Type: application/json` with JSON bodies. The endpoint table below describes the direct Express API, which returns a bearer token for CLI clients. The browser uses the same-origin Next.js `/api` proxy. Its login response sets a 12-hour HttpOnly cookie and returns `{ team, sessionKey }`. Use `GET /auth/me` through the proxy to restore that response on refresh and `POST /auth/logout` to end the session. The session key can identify a tab's current session in `X-BugHunt-Team-Session`, but a valid cookie is required for authentication. Proxy writes require the browser's same-origin `Origin` header. Use `TEAM_ORIGIN` if the frontend is deployed at an origin the proxy cannot infer from its request host.
+
+An unknown team and a wrong code both return `401`. Blank or oversized fields return `400`. Repeated failures return `429` with `Retry-After` and `error.retryAfterSeconds`. Registration happens on the main event portal, and the backend checks the submitted access code against the stored hash.
 
 If login returns `language: null`, show the language picker. Send `PUT /me/language` with `{"language":"python"}`, `{"language":"cpp"}`, or `{"language":"java"}`. On later sign-ins, use the language already in the team response.
 
@@ -95,7 +97,7 @@ For the QA admin panel and Postman, sign in using the organizer account. Postman
 |---|---|---|
 | `GET /admin/rounds/current` | None | Reads the round state without a team login. |
 | `POST /admin/rounds/1/start` | None | Opens Round 1 for 60 minutes. Repeating it during the same round keeps its original deadline. |
-| `POST /admin/rounds/2/start` | None | Opens Round 2 for 60 minutes once the break has elapsed and Round 2 questions are loaded. This control is available for rehearsal while the automatic versus manual rule is pending. |
+| `POST /admin/rounds/2/start` | Optional `{"skipIntermission":true}` | Opens Round 2 for 75 minutes after the break, or earlier when an organizer ends the break. |
 | `POST /admin/rounds/:roundNo/pause` | None | Pauses the clock and submission intake during an incident. Previously accepted work remains queued. |
 | `POST /admin/rounds/:roundNo/resume` | None | Restores the time that was left when organizers paused. |
 | `POST /admin/rounds/:roundNo/extend` | `{"minutes":5,"expectedEndsAt":"<current endsAt>"}` | Adds time for all teams in the current round. A stale deadline returns `409`, so retrying the same request cannot extend the round twice. |
@@ -137,7 +139,8 @@ Example leaderboard row:
   "round2Points": 0,
   "totalPoints": 10,
   "challengesSolved": 1,
-  "repairTimeSeconds": 120
+  "repairTimeSeconds": 120,
+  "wrongSubmissions": 1
 }
 ```
 

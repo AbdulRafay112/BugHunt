@@ -84,3 +84,27 @@ docker compose exec worker node check-judge.js
 ```
 
 The setup command initializes an empty competition database once. The health endpoint checks the API's database connection. The worker smoke test separately checks live Judge0 verdicts. Before the event, use a separate rehearsal database and active rehearsal window. Check login, language selection, and a correct and incorrect submission in all three languages from the browser or Postman. Confirm that a receipt survives an API restart and that stopping Judge0 yields a retry or an internal error without a wrong-attempt penalty. Verify PostgreSQL backups and restoration, then load-test the intended machine before opening the competition.
+
+### If judging stalls during the event
+
+1. In the admin panel, check **Worker**, **Judge0**, the oldest queued submission, and **Judge errors**. A running round shows an alert for disconnected judging, internal errors, or a queue older than one minute. A reachable Judge0 API can still have a stalled compiler or execution queue.
+2. If teams are stuck waiting, **Pause round** and broadcast that submissions already received are saved. The server freezes the competition clock while paused. The worker leaves queued submissions in PostgreSQL while its Judge0 connectivity check is failing. Keep PostgreSQL and its data volume running.
+3. Restore the affected service and run `docker compose exec worker node check-judge.js`. Check that the backlog is shrinking. Under **Judge errors**, choose **Retry failed judging** to replay saved submissions that ran out of automatic retries. The replay preserves the original receipt, source code, and submission time. It can finish after the round closes, and scoring still awards points only once per team and challenge.
+4. Resume the round after judging recovers. Check the queue and Judge errors again before announcing final standings. An outage produces no wrong-attempt penalty. A recovered submission is scored using its actual verdict.
+
+### Judge0 recovery commands
+
+The worker runs known-good submissions at startup in all three languages. If Judge0 reports an infrastructure failure, it pauses dequeueing and probes the affected compiler or interpreter before resuming. A status request can retry using its existing Judge0 token, which avoids another compilation during a brief API interruption.
+
+On the local Windows machine, run the following from PowerShell to inspect Judge0. Use the event server's Judge0 Compose project and configuration for the event deployment.
+
+```powershell
+Set-Location D:/judge0-v1.13.1
+$judgeCompose = @('-p', 'judge0-v1131', '-f', 'docker-compose.yml', '-f', 'docker-compose.cgroupv2.yml', '-f', 'docker-compose.bughunt-rollover.yml')
+docker compose @judgeCompose ps
+docker compose @judgeCompose logs --tail 50 workers
+```
+
+If execution probes stay red and the worker is stalled, pause the round first, then run `docker compose @judgeCompose restart workers`. If the API itself is down, check `docker compose @judgeCompose logs --tail 50 server` and restart `server` if needed. Run the smoke test from the Bug Hunt deployment directory with `docker compose exec worker node check-judge.js`. Use the admin panel to retry failed receipts and resume the round once the backlog is moving. Keep the PostgreSQL and Redis volumes in place.
+
+Judge0 launches a separate isolated submission for each test case. The defaults allow one active Java receipt across the PostgreSQL queue (`JUDGE_JAVA_WORKERS=1`) and one case at a time for that receipt (`JUDGE_JAVA_CASES_IN_PARALLEL=1`). C++ and Python can use the other available worker lanes. Benchmark those settings with the final roster and question bank on the event machine before raising either Java limit. Use `docker compose up -d worker` after changing the values so Compose applies the updated environment.

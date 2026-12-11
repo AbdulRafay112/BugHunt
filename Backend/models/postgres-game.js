@@ -8,6 +8,8 @@ import { createTeamRecovery, prepareTeamRecovery } from './team-recovery.js';
 import { createOrganizers, prepareOrganizers } from './organizers.js';
 import { createAdminOperations } from './admin-operations.js';
 
+const countedFailures = ['wrong_answer', 'compile_error', 'runtime_error', 'time_limit'];
+
 const verdictColumns = `id, challenge_id AS "challengeId", status, passed_tests AS "passedTests",
   total_tests AS "totalTests", NULL AS message, points_awarded AS "pointsAwarded",
   submitted_at AS "submittedAt"`;
@@ -34,6 +36,11 @@ export async function createPostgresGame(pool) {
     if (!strikes.applied) {
       await client.query(await readFile(new URL('../db/tab-switch-strikes.sql', import.meta.url), 'utf8'));
     }
+    const { rows: [restoration] } = await client.query(
+      "SELECT to_regclass('bughunt_tab_switch_active_strikes') IS NOT NULL AS applied");
+    if (!restoration.applied) {
+      await client.query(await readFile(new URL('../db/team-restoration.sql', import.meta.url), 'utf8'));
+    }
   });
   const catalogue = await pool.query(
     'SELECT id, position, content, round_id FROM bughunt_challenge ORDER BY round_id, position');
@@ -59,7 +66,7 @@ export async function createPostgresGame(pool) {
       if (!currentTeam) return;
       if (currentTeam.disqualified_at) return { disqualified: true };
       const { rowCount: tabSwitches } = await client.query(
-        'SELECT 1 FROM bughunt_tab_switch WHERE team_id = $1', [team.id]);
+        'SELECT 1 FROM bughunt_tab_switch WHERE team_id = $1 AND cleared_at IS NULL', [team.id]);
       currentTeam.tabSwitches = tabSwitches;
       const { rowCount } = await client.query(`
         INSERT INTO bughunt_session (token_hash, team_id, expires_at)
@@ -81,7 +88,7 @@ export async function createPostgresGame(pool) {
     if (!token || token.length !== 43) return;
     const { rows: [team] } = await pool.query(`
       SELECT t.id, t.name, t.language,
-        (SELECT count(*)::int FROM bughunt_tab_switch WHERE team_id = t.id) AS "tabSwitches"
+        (SELECT count(*)::int FROM bughunt_tab_switch WHERE team_id = t.id AND cleared_at IS NULL) AS "tabSwitches"
       FROM bughunt_session s JOIN bughunt_team t ON t.id = s.team_id
       WHERE s.token_hash = $1 AND s.expires_at > now() AND t.disqualified_at IS NULL`, [tokenHash(token)]);
     return team;
@@ -107,7 +114,7 @@ export async function createPostgresGame(pool) {
       const state = await rounds.currentRound(client);
       if (state.roundNo !== roundNo || state.status !== 'running') return 'inactive';
       const { rowCount } = await client.query(
-        'SELECT 1 FROM bughunt_tab_switch WHERE team_id = $1', [team.id]);
+        'SELECT 1 FROM bughunt_tab_switch WHERE team_id = $1 AND cleared_at IS NULL', [team.id]);
       const strike = rowCount + 1;
       await client.query(`
         INSERT INTO bughunt_tab_switch (team_id, strike, token_hash, event_id) VALUES ($1, $2, $3, $4)`,
@@ -171,23 +178,28 @@ export async function createPostgresGame(pool) {
 
   async function standings() {
     const { rows } = await pool.query(`
-      WITH scores AS (
+      WITH wrong AS (
+        SELECT team_id, count(*)::int AS attempts FROM bughunt_submission
+        WHERE status = ANY($1::text[]) GROUP BY team_id
+      ), scores AS (
         SELECT t.id AS "teamId", t.name AS "teamName", coalesce(sum(s.points), 0)::int AS points,
           coalesce(sum(s.points) FILTER (WHERE c.round_id = 1), 0)::int AS "round1Points",
           coalesce(sum(s.points) FILTER (WHERE c.round_id = 2), 0)::int AS "round2Points",
-          count(s.submission_id)::int AS solved,
+          count(s.submission_id)::int AS solved, coalesce(wrong.attempts, 0) AS attempts,
           coalesce(sum(floor(extract(epoch FROM (a.submitted_at - r.started_at)))), 0)::int AS repair
         FROM bughunt_team t
         LEFT JOIN bughunt_solve s ON s.team_id = t.id
         LEFT JOIN bughunt_submission a ON a.id = s.submission_id
         LEFT JOIN bughunt_challenge c ON c.id = a.challenge_id
         LEFT JOIN bughunt_round r ON r.id = c.round_id
-        GROUP BY t.id
+        LEFT JOIN wrong ON wrong.team_id = t.id
+        WHERE t.disqualified_at IS NULL
+        GROUP BY t.id, wrong.attempts
       )
-      SELECT (rank() OVER (ORDER BY points DESC, repair))::int AS rank, "teamId", "teamName",
+      SELECT (rank() OVER (ORDER BY points DESC, attempts))::int AS rank, "teamId", "teamName",
         "round1Points", "round2Points", points AS "totalPoints",
-        solved AS "challengesSolved", repair AS "repairTimeSeconds"
-      FROM scores ORDER BY rank, "teamId"`);
+        solved AS "challengesSolved", repair AS "repairTimeSeconds", attempts AS "wrongSubmissions"
+      FROM scores ORDER BY rank, "teamId"`, [countedFailures]);
     return rows;
   }
 
@@ -197,15 +209,15 @@ export async function createPostgresGame(pool) {
       FROM bughunt_solve WHERE team_id = $1`, [team.id]);
     const { rows: [wrong] } = await pool.query(`
       SELECT count(*)::int AS "wrongSubmissions" FROM bughunt_submission
-      WHERE team_id = $1 AND status IN ('wrong_answer','compile_error','runtime_error','time_limit')`, [team.id]);
-    return { assigned: challenges.length, ...solves, ...wrong, tabSwitches: 0, penaltySeconds: 0 };
+      WHERE team_id = $1 AND status = ANY($2::text[])`, [team.id, countedFailures]);
+    return { assigned: challenges.length, ...solves, ...wrong, tabSwitches: team.tabSwitches ?? 0, penaltySeconds: 0 };
   }
 
   return {
     login, logout, teamForToken, reportTabSwitch, selectLanguage, challenges, solvedChallenges, ...rounds, standings,
     ...createTeamRecovery(pool),
     ...await createOrganizers(pool),
-    ...createAdminOperations(pool),
+    ...createAdminOperations(pool, rounds),
     ready: async () => { await pool.query('SELECT 1'); },
     findChallenge: id => challenges.find(challenge => String(challenge.id) === id),
     summary,

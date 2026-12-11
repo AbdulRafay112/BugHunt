@@ -3,6 +3,35 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { createApp } from './app.js';
 
+test('team login validates input and throttles repeat failures for a normalized team name', async t => {
+  const server = createApp().listen(0, '127.0.0.1');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/api/auth/login`;
+  const login = (teamName, accessCode) => fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ teamName, accessCode }),
+  });
+
+  const wrongMethod = await fetch(url);
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get('Allow'), 'POST');
+  assert.equal((await login(' ', 'wrong')).status, 400);
+  assert.equal((await login('x'.repeat(101), 'wrong')).status, 400);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const failed = await login(attempt % 2 ? ' nova squad ' : 'Nova Squad', 'wrong');
+    assert.equal(failed.status, 401);
+    assert.equal((await failed.json()).error.message, 'Check your team name and access code.');
+  }
+  const limited = await login('NOVA SQUAD', 'wrong');
+  assert.equal(limited.status, 429);
+  const { error } = await limited.json();
+  assert.ok(error.retryAfterSeconds > 0);
+  assert.equal(limited.headers.get('Retry-After'), String(error.retryAfterSeconds));
+  assert.equal((await login('Orbit Breakers', 'ORBIT-5678')).status, 200);
+});
+
 test('teams select a language before entering and can only use their own drafts and receipts', async t => {
   let time = Date.parse('2027-01-15T04:00:00Z');
   const frontendOrigin = 'http://localhost:5500';
@@ -59,9 +88,14 @@ test('teams select a language before entering and can only use their own drafts 
   assert.equal((await request('/me', { token })).status, 401);
   token = await login('Nova Squad', 'NOVA-1234');
   assert.equal((await request('/me', { token })).data.language, 'python');
-  assert.equal((await request('/challenges', { token })).data.length, 5);
+  const teamOrder = (await request('/challenges', { token })).data.map(item => item.id);
+  const otherOrder = (await request('/challenges', { token: other })).data.map(item => item.id);
+  assert.deepEqual([...teamOrder].sort(), [...otherOrder].sort());
+  assert.notDeepEqual(teamOrder, otherOrder);
+  assert.deepEqual((await request('/challenges', { token })).data.map(item => item.id), teamOrder);
   const challenge = (await request('/challenges/12', { token })).data;
   assert.equal(challenge.title, 'Thruster Sum');
+  assert.equal(challenge.position, teamOrder.indexOf(12) + 1);
   assert.deepEqual(challenge.languages.map(item => item.language), ['python']);
 
   const code = 'a, b = map(int, input().split())\nprint(a + b)';

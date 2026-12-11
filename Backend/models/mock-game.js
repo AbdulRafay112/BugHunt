@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { challenges, languages } from '../fixtures.js';
 
 const COOLDOWN_MS = 8000;
@@ -34,7 +34,7 @@ export function createMockGame({ now, judgeDelayMs }) {
     if (!team) return;
     if (team.disqualified) return { disqualified: true };
     if (teamTokens.has(team.id)) return { activeSession: true };
-    const token = randomUUID();
+    const token = randomBytes(32).toString('base64url');
     tokens.set(token, team);
     teamTokens.set(team.id, token);
     return { token, team };
@@ -91,7 +91,7 @@ export function createMockGame({ now, judgeDelayMs }) {
 
   function standings() {
     let rank = 1;
-    const sorted = teams.map(team => {
+    const sorted = teams.filter(team => !team.disqualified).map(team => {
       const points = score(team);
       return {
         teamId: team.id,
@@ -100,15 +100,16 @@ export function createMockGame({ now, judgeDelayMs }) {
         round2Points: 0,
         totalPoints: points,
         challengesSolved: team.solves.size,
+        wrongSubmissions: team.attempts.filter(attempt => attempt.status === 'wrong_answer').length,
         repairTimeSeconds: [...team.solves.values()].reduce((sum, solve) =>
           sum + Math.floor((solve.receivedAt - startedAt) / 1000), 0),
       };
-    }).sort((a, b) => b.totalPoints - a.totalPoints || a.repairTimeSeconds - b.repairTimeSeconds);
+    }).sort((a, b) => b.totalPoints - a.totalPoints || a.wrongSubmissions - b.wrongSubmissions);
 
     return sorted.map((row, index) => {
       const previous = sorted[index - 1];
       if (previous && (previous.totalPoints !== row.totalPoints ||
-        previous.repairTimeSeconds !== row.repairTimeSeconds)) rank = index + 1;
+        previous.wrongSubmissions !== row.wrongSubmissions)) rank = index + 1;
       return { rank, ...row };
     });
   }

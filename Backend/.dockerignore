@@ -20,6 +20,9 @@
 !db/intermission-controls.sql
 !db/tab-switch.sql
 !db/tab-switch-strikes.sql
+!db/manual-disqualification.sql
+!db/judge-recovery.sql
+!db/team-restoration.sql
 !db/team-recovery.sql
 !db/single-team-session.sql
 !db/organizer-admin.sql

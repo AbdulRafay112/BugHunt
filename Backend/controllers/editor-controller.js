@@ -1,5 +1,6 @@
 import { error, validateCode } from '../http.js';
 import { challengeDetailView, challengeSummaryView } from '../views/api-view.js';
+import { repairLocked, roundOneOrder } from '../models/competition-rules.js';
 
 export function createEditorController(game) {
   return {
@@ -14,21 +15,33 @@ export function createEditorController(game) {
     async list({ team, round }, res) {
       const solved = await game.solvedChallenges(team);
       const challenges = game.challenges.filter(challenge => (challenge.roundId ?? 1) === round.roundNo);
-      return res.json(challenges.map(challenge =>
-        challengeSummaryView(challenge, { language: team.language, solved: solved.has(challenge.id) })));
+      const ordered = round.roundNo === 1 ? roundOneOrder(challenges, team.id) : challenges;
+      return res.json(ordered.map(challenge => challengeSummaryView(challenge, {
+        language: team.language, solved: solved.has(challenge.id), locked: repairLocked(challenges, solved, challenge),
+      })));
     },
 
-    loadChallenge(req, res, next) {
+    async loadChallenge(req, res, next) {
       req.challenge = game.findChallenge(req.params.id);
       if (!req.challenge || (req.challenge.roundId ?? 1) !== req.round.roundNo) {
         return error(res, 404, 'not_found', 'Challenge not found.');
       }
+      if (req.challenge.roundId === 2) {
+        req.solved = await game.solvedChallenges(req.team);
+        if (repairLocked(game.challenges, req.solved, req.challenge)) {
+          return error(res, 403, 'sector_locked', 'Finish the previous repair to unlock this sector.');
+        }
+      }
       next();
     },
 
-    async detail({ team, challenge }, res) {
-      const solved = await game.solvedChallenges(team);
-      return res.json(challengeDetailView(challenge, { language: team.language, solved: solved.has(challenge.id) }));
+    async detail({ team, challenge, solved }, res) {
+      const completed = solved ?? await game.solvedChallenges(team);
+      const display = (challenge.roundId ?? 1) === 1
+        ? roundOneOrder(game.challenges.filter(item => (item.roundId ?? 1) === 1), team.id)
+          .find(item => item.id === challenge.id)
+        : challenge;
+      return res.json(challengeDetailView(display, { language: team.language, solved: completed.has(challenge.id) }));
     },
 
     requireDraftLanguage(req, res, next) {

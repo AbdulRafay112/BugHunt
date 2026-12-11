@@ -17,10 +17,10 @@ export async function apiRequest(path, { method = 'GET', body, token, signal, ke
     headers['Content-Type'] = 'application/json';
   }
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    headers['X-BugHunt-Team-Session'] = token;
   }
 
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const res = await fetch(`/api${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -66,9 +66,13 @@ export const teamApi = {
   login: (teamName, accessCode) =>
     apiRequest('/auth/login', { method: 'POST', body: { teamName, accessCode } }),
   logout: (token) => apiRequest('/auth/logout', { method: 'POST', token }),
+  endLegacySession: (token) => fetch('/api/auth/logout', {
+    method: 'POST', credentials: 'omit', headers: { Authorization: `Bearer ${token}` },
+  }),
   reportTabSwitch: (token, roundNo, eventId) =>
     apiRequest('/auth/tab-switch', { method: 'POST', token, body: { roundNo, eventId }, keepalive: true }),
-  me: (token) => apiRequest('/me', { token }),
+  session: () => apiRequest('/auth/me'),
+  me: async (token) => (await apiRequest('/auth/me', { token })).team,
   setLanguage: (token, language) =>
     apiRequest('/me/language', { method: 'PUT', body: { language }, token }),
   currentRound: (token) => apiRequest('/rounds/current', { token }),
@@ -143,7 +147,14 @@ export const adminApi = {
   replaceCode: (teamId, expectedVersion, reason) => adminRequest(`/admin/teams/${teamId}/replace-code`, {
     method: 'POST', body: { expectedVersion, reason },
   }),
+  disqualifyTeam: (teamId, reason) => adminRequest(`/admin/teams/${teamId}/disqualify`, {
+    method: 'POST', body: { reason },
+  }),
   judgeErrors: () => adminRequest('/admin/judge-errors'),
+  restoreTeam: (teamId, reason) => adminRequest(`/admin/teams/${teamId}/restore`, {
+    method: 'POST', body: { reason },
+  }),
+  retryJudgeErrors: () => adminRequest('/admin/judge-errors/retry', { method: 'POST' }),
   activity: () => adminRequest('/admin/activity'),
   sendAnnouncement: (message) => adminRequest('/admin/announcements', { method: 'POST', body: { message } }),
 };

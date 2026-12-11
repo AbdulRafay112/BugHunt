@@ -21,10 +21,11 @@ Call `GET /api/admin/me` when the page opens. A 200 response contains `{"usernam
 | Extend | `POST /api/admin/rounds/{roundNo}/extend` | Send `{minutes,expectedEndsAt}` with 1–60 minutes and the last deadline from the API. |
 | End a round | `POST /api/admin/rounds/{roundNo}/end` | Ends a running or paused round. Returns the current state, which is Round 2 intermission after ending Round 1, or `ended` after ending Round 2. Previously queued submissions still receive verdicts. |
 | Extend the break | `POST /api/admin/rounds/2/extend-break` | During intermission, send `{minutes,expectedEndsAt}` with 1–60 minutes and the current `intermissionEndsAt`. |
-| Start Round 2 early | `POST /api/admin/rounds/2/start` | After Round 1 closes, send `{"skipIntermission":true}` to start during the break. Round 2 needs questions loaded and still gets 60 minutes. |
+| Start Round 2 early | `POST /api/admin/rounds/2/start` | After Round 1 closes, send `{"skipIntermission":true}` to start during the break. Round 2 needs questions loaded and gets 75 minutes. |
 | List teams | `GET /api/admin/teams` | Returns rows with `id`, `name`, `language`, `codeVersion`, `sessionId` and `sessionExpiresAt`. Both session fields are null when no login is active. |
 | Release session | `POST /api/admin/teams/{teamId}/release-session` | Send `{sessionId,reason}` using the roster's session ID. Returns 204. Keeps the code, language, and progress. |
 | Replace a code | `POST /api/admin/teams/{teamId}/replace-code` | Send `{expectedVersion,reason}` using the roster's code version. Returns `{team,accessCode}`. Show the replacement once and offer private copy. |
+| Disqualify a team | `POST /api/admin/teams/{teamId}/disqualify` | Send `{reason}`. Returns `204`, revokes the session, excludes the team from ranked standings, and retains its work for review. |
 
 Confirm actions that affect the round clock or team access. On 409, refresh the relevant data and show the reason before retrying. Use server time for the countdown.
 
@@ -38,6 +39,8 @@ The roster's `disqualifiedAt` and `disqualifiedRoundNo` fields identify teams re
 | --- | --- | --- |
 | Overview | `GET /api/admin/overview` | Returns `{round,teams,activeTeams,questions,queued,running,oldestQueuedAt,recentErrors,health}`. `questions` maps round IDs to loaded counts. `recentErrors` covers 15 minutes. Show a disconnected state if this request fails. |
 | Judge errors | `GET /api/admin/judge-errors` | Up to 30 internal errors with receipt ID, team, challenge, language, and time. |
+| Retry failed judging | `POST /api/admin/judge-errors/retry` | Requeues every internal error with its original receipt and timestamp. Returns `{ "requeued": 3 }` or `409` if the worker or Judge0 is disconnected. |
+| Restore team | `POST /api/admin/teams/:teamId/restore` | Sends `{ "reason": "Organizer reviewed the tab switches" }`. Returns `204` when restored or `409` if the team has no active tab-switch disqualification. The roster's `canRestore` field controls whether the action is available. |
 | Activity | `GET /api/admin/activity` | Up to 50 entries with `{id,action,organizer,roundNo,teamId,message,createdAt,endsAt}`. Older actions may have a null organizer. |
 | Send announcement | `POST /api/admin/announcements` | Send `{message}`, at most 500 characters. Returns `201 {id,message,createdAt}`. Preview before sending. |
 | Read announcement | `GET /api/announcements/latest` | Team bearer token. Returns the latest announcement or JSON `null`. Poll in the waiting room and arena, detect updates by ID, and render as plain text. |

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createPool, transaction } from './postgres.js';
 import { hashCode } from './models/credentials.js';
 import { prepareRounds } from './models/rounds.js';
+import { validateRuleBookBank } from './models/competition-rules.js';
 
 const { DATABASE_URL, CONTEST_FILE } = process.env;
 if (!DATABASE_URL || !CONTEST_FILE) throw new Error('Set DATABASE_URL and CONTEST_FILE.');
@@ -34,6 +35,8 @@ for (const challenge of data.challenges) {
       !['room', 'title', 'story', 'expectedBehavior'].every(key => text(challenge[key])) ||
       !['python', 'cpp', 'java'].every(language => text(challenge.starter?.[language])) ||
       !Array.isArray(challenge.tests) || challenge.tests.length < 2 || challenge.tests.length > 8 ||
+      (challenge.sampleCount !== undefined && (!Number.isInteger(challenge.sampleCount) ||
+        challenge.sampleCount < 1 || challenge.sampleCount >= challenge.tests.length)) ||
       !challenge.tests.every(test =>
         typeof test.input === 'string' && typeof test.expectedOutput === 'string')) {
     throw new Error('Every challenge needs three language starters, metadata, and 2–8 tests.');
@@ -42,6 +45,7 @@ for (const challenge of data.challenges) {
 
 const pool = createPool(DATABASE_URL);
 try {
+  if (data.ruleBook === true) validateRuleBookBank(data.challenges);
   const schema = await readFile(new URL('./db/schema.sql', import.meta.url), 'utf8');
   const initialized = await transaction(pool, async client => {
     await client.query('SELECT pg_advisory_xact_lock(19701251)');
@@ -58,11 +62,13 @@ try {
     }
     const positions = [0, 0, 0];
     for (const challenge of data.challenges) {
-      const { id, tests, room, title, difficulty, points, story, expectedBehavior, starter, roundNo = 1 } = challenge;
-      const sampleTests = [tests[0]];
+      const { id, tests, room, title, difficulty, points, story, expectedBehavior, starter,
+        statement, sampleCount = 1, roundNo = 1 } = challenge;
+      const sampleTests = tests.slice(0, sampleCount).map(({ input, expectedOutput }) => ({ input, expectedOutput }));
       positions[roundNo] += 1;
       await client.query('INSERT INTO bughunt_challenge (id, position, content, round_id) VALUES ($1,$2,$3,$4)', [
-        id, positions[roundNo], { tests, room, title, difficulty, points, story, expectedBehavior, starter, sampleTests }, roundNo,
+        id, positions[roundNo], { tests, room, title, difficulty, points, story, expectedBehavior,
+          statement, starter, sampleTests }, roundNo,
       ]);
     }
     return true;

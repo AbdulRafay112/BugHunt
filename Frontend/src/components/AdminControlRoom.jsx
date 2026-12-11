@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ApiError, adminApi } from '@/lib/api';
 import { readServerClock, syncServerClock } from '@/lib/serverClock';
-import { LANGUAGE_MAP, fmtRepairTime, fmtTime } from '@/lib/gameData';
+import { LANGUAGE_MAP, ROUND_MINUTES, fmtRepairTime, fmtTime } from '@/lib/gameData';
 import SignalTransmission from './SignalTransmission';
 import '@/app/admin.css';
 
@@ -70,16 +70,22 @@ function actionLabel(action) {
       return { text: 'Code Replaced', tone: 'bad' };
     case 'session_release':
       return { text: 'Session Released', tone: 'warn' };
+    case 'disqualification':
+      return { text: 'Team disqualified', tone: 'bad' };
+    case 'team_restore':
+      return { text: 'Team restored', tone: 'ok' };
     case 'announcement':
       return { text: 'Announcement', tone: 'ok' };
+    case 'judge_retry':
+      return { text: 'Judging retried', tone: 'cyan' };
     default:
       return { text: action || 'Event', tone: '' };
   }
 }
 
 const ROUND_TITLES = {
-  1: { name: 'Round 01 · Hull Breach', subtitle: '60-min triage & bug elimination' },
-  2: { name: 'Round 02 · Drift Rescue', subtitle: '60-min ship repair after 15-min break' },
+  1: { name: 'Round 01 · Hull Breach Triage', subtitle: '60 minutes · 20 repairs · 50 marks' },
+  2: { name: 'Round 02 · Core Meltdown', subtitle: '75 minutes · 10 repairs · 50 marks' },
 };
 
 export default function AdminControlRoom() {
@@ -291,6 +297,21 @@ export default function AdminControlRoom() {
         });
         setConfirmModal(null);
         await loadAll();
+      } else if (confirmModal.kind === 'judge-retry') {
+        const { requeued } = await adminApi.retryJudgeErrors();
+        setGlobalMsg({ text: `${requeued} failed judging receipts returned to the queue.`, type: 'success' });
+        setConfirmModal(null);
+        await loadAll();
+      } else if (confirmModal.kind === 'restore') {
+        await adminApi.restoreTeam(confirmModal.team.id, confirmModal.reason.trim());
+        setGlobalMsg({ text: `${confirmModal.team.name} was restored and can sign in again.`, type: 'success' });
+        setConfirmModal(null);
+        await loadAll();
+      } else if (confirmModal.kind === 'disqualify') {
+        await adminApi.disqualifyTeam(confirmModal.team.id, confirmModal.reason.trim());
+        setGlobalMsg({ text: `${confirmModal.team.name} was disqualified.`, type: 'success' });
+        setConfirmModal(null);
+        await loadAll();
       } else {
         const updated = await adminApi.roundAction(
           confirmModal.roundNo,
@@ -331,7 +352,7 @@ export default function AdminControlRoom() {
   function requestRoundAction(roundNo, action) {
     const earlyStart = roundNo === 2 && action === 'start' && roundState?.status === 'intermission';
     const labelMap = {
-      start: earlyStart ? 'End the break and start Round 2 now?' : `Start Round ${roundNo} (60 minutes)?`,
+      start: earlyStart ? 'End the break and start Round 2 now?' : `Start Round ${roundNo} (${ROUND_MINUTES[roundNo]} minutes)?`,
       pause: `Pause Round ${roundNo} and freeze submission intake?`,
       resume: `Resume Round ${roundNo} and adjust deadline by paused duration?`,
       end: `End Round ${roundNo} for everyone?`,
@@ -339,7 +360,7 @@ export default function AdminControlRoom() {
     const detailMap = {
       start:
         roundNo === 2
-          ? 'Round 2 opens for every team with a full 60 minutes.'
+          ? 'Round 2 opens for every eligible team with a full 75 minutes.'
           : 'All connected teams in the Waiting Room will immediately enter the Arena.',
       pause: 'Teams can edit drafts, but submissions are blocked until you resume.',
       resume: 'Countdown resumes from the paused remaining time.',
@@ -489,7 +510,7 @@ export default function AdminControlRoom() {
   // Server-synced countdown calculation
   const serverNowMs = readServerClock(roundSync?.clock);
   let remainingSeconds = null;
-  let totalWindowSeconds = 60 * 60;
+  let totalWindowSeconds = (ROUND_MINUTES[roundState?.roundNo] ?? 60) * 60;
   if (roundState) {
     if (roundState.status === 'running' && roundState.endsAt) {
       const startMs = dateMs(roundState.startedAt);
@@ -561,6 +582,10 @@ export default function AdminControlRoom() {
     totalTeamsCount > 0 ? Math.min(100, Math.round((activeTeamsCount / totalTeamsCount) * 100)) : 0;
 
   const health = overview?.health || {};
+  const judgeConnected = health.worker === 'online' && health.judge0 === 'reachable';
+  const oldestQueuedMs = dateMs(overview?.oldestQueuedAt);
+  const queueDelayed = oldestQueuedMs !== null && serverNowMs !== null && serverNowMs - oldestQueuedMs >= 60_000;
+  const judgingIncident = overview && !overviewDisconnected && (!judgeConnected || queueDelayed || overview.recentErrors > 0);
   const workerTone = health.worker === 'online' ? 'ok' : 'bad';
   const judgeTone =
     health.judge0 === 'reachable'
@@ -665,6 +690,7 @@ export default function AdminControlRoom() {
               <a href="#manage-teams">Teams</a>
               <a href="#monitor-judging">Judge &amp; activity</a>
               <a href="#organizer-broadcast">Broadcast</a>
+              <Link href="/projector" target="_blank" rel="noopener">Projector standings</Link>
             </nav>
           </div>
           {overviewDisconnected && (
@@ -676,6 +702,14 @@ export default function AdminControlRoom() {
               <button type="button" className="hud-btn sm danger" onClick={() => loadAll()}>
                 Retry connection
               </button>
+            </div>
+          )}
+          {judgingIncident && roundState?.status === 'running' && (
+            <div className="hud-banner error" role="alert">
+              <span><strong>{!judgeConnected ? 'Judging is disconnected.' : 'Judging needs attention.'}</strong>{' '}
+                Check the queue and pause the round if teams are waiting on verdicts.</span>
+              <button type="button" className="hud-btn sm warn" disabled={busyAction}
+                onClick={() => requestRoundAction(roundState.roundNo, 'pause')}>Pause round</button>
             </div>
           )}
 
@@ -1153,6 +1187,15 @@ export default function AdminControlRoom() {
                               >
                                 Replace Code
                               </button>
+                              {t.canRestore ? <button type="button" className="hud-btn sm primary"
+                                onClick={() => setConfirmModal({ kind: 'restore', team: t, reason: '',
+                                  title: `Restore ${t.name}?`, detail: 'The team can sign in with its current access code. Scores and saved work stay in place. Active tab-switch strikes reset.' })}>
+                                Restore Team
+                              </button> : <button type="button" className="hud-btn sm danger" disabled={Boolean(t.disqualifiedAt)}
+                                onClick={() => setConfirmModal({ kind: 'disqualify', team: t, reason: '',
+                                  title: `Disqualify ${t.name}?`, detail: 'This ends the team session and removes it from ranked standings.' })}>
+                                Disqualify
+                              </button>}
                             </div>
                           </td>
                         </tr>
@@ -1177,6 +1220,13 @@ export default function AdminControlRoom() {
                 </span>
               </div>
 
+              {judgeErrors.length > 0 && (
+                <button type="button" className="hud-btn sm warn" disabled={busyAction || !judgeConnected || overviewDisconnected}
+                  onClick={() => setConfirmModal({ kind: 'judge-retry', title: 'Retry failed judging receipts?',
+                    detail: 'All internal errors will be requeued with their original code and submission times.' })}>
+                  Retry failed judging
+                </button>
+              )}
               {judgeErrorsErr ? (
                 <div className="hud-banner error">{judgeErrorsErr}</div>
               ) : judgeErrors.length === 0 ? (
@@ -1375,6 +1425,12 @@ export default function AdminControlRoom() {
                   {confirmModal.detail}
                 </p>
               )}
+              {['disqualify', 'restore'].includes(confirmModal.kind) && (
+                <label className="hud-field">{confirmModal.kind === 'restore' ? 'Reason for restoring team' : 'Reason for disqualification'}
+                  <textarea className="hud-textarea" rows={3} maxLength={300} value={confirmModal.reason}
+                    onChange={event => setConfirmModal({ ...confirmModal, reason: event.target.value })} />
+                </label>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
                 <button
                   type="button"
@@ -1387,7 +1443,7 @@ export default function AdminControlRoom() {
                 <button
                   type="button"
                   className="hud-btn primary"
-                  disabled={busyAction}
+                  disabled={busyAction || (['disqualify', 'restore'].includes(confirmModal.kind) && !confirmModal.reason.trim())}
                   onClick={executeRoundConfirmation}
                 >
                   {busyAction ? 'Executing…' : 'Confirm'}

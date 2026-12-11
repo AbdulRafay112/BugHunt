@@ -6,7 +6,7 @@ import { createCourierScene } from '@/lib/courier-scene';
 
 const fallbackIds = ['oxygen', 'navigation', 'power'];
 
-function resolveSystemId(roomName, index) {
+export function resolveSystemId(roomName, index) {
   const lower = String(roomName || '').toLowerCase();
   if (lower.includes('life') || lower.includes('oxygen')) return 'oxygen';
   if (lower.includes('nav')) return 'navigation';
@@ -29,7 +29,9 @@ export default function CourierPanel({
   const [departed, setDeparted] = useState(false);
   const [canvasAvailable, setCanvasAvailable] = useState(true);
 
-  const repairRooms = useMemo(() => rooms.slice(0, 3), [rooms]);
+  const repairRooms = rooms;
+  const systems = useMemo(() => fallbackIds.map(system => [system, rooms.filter((room, index) =>
+    resolveSystemId(room.systemName ?? room.name, index) === system)]), [rooms]);
   const clearedCount = repairRooms.filter((room) => room.cleared).length;
   const ready = rooms.length > 0 && rooms.every(room => room.cleared);
   const readiness = departed
@@ -55,14 +57,13 @@ export default function CourierPanel({
     const renderer = scene.current;
     if (!renderer || repairRooms.length === 0) return;
     const activeRoom = repairRooms[currentRoomIndex] || repairRooms[0];
-    renderer.display(resolveSystemId(activeRoom?.name, currentRoomIndex), judging);
-    repairRooms.forEach((room, index) => {
-      if (room.cleared) {
-        renderer.repair(resolveSystemId(room.name, index), index === acceptedRoomIndex);
-      }
-    });
+    renderer.display(resolveSystemId(activeRoom?.systemName ?? activeRoom?.name, currentRoomIndex), judging);
+    const accepted = repairRooms[acceptedRoomIndex];
+    for (const [system, sectors] of systems) {
+      if (sectors.length && sectors.every(room => room.cleared)) renderer.repair(system, sectors.includes(accepted));
+    }
     if (ready) renderer.launch(acceptedRoomIndex >= 0);
-  }, [skyHost, repairRooms, currentRoomIndex, judging, ready, acceptedRoomIndex]);
+  }, [skyHost, repairRooms, systems, currentRoomIndex, judging, ready, acceptedRoomIndex]);
 
   return (
     <aside className="card courier-panel" aria-label="Courier status">
@@ -72,6 +73,11 @@ export default function CourierPanel({
         <span>CREW RESCUE VESSEL</span>
         <span>{readiness}</span>
       </div>
+      <p className="courier-docking-note" key={readiness}>
+        {ready ? 'All systems responding. Release the docking clamps and follow the route home.'
+          : clearedCount > 0 ? 'Repair confirmed. Keep working through the next unlocked sector to bring the courier back online.'
+          : 'Docking clamps secure. The crew is aboard and the service terminal is responding. Start with the first open repair.'}
+      </p>
       <div className="courier-view">
         <canvas
           ref={canvas}
@@ -93,7 +99,7 @@ export default function CourierPanel({
 
       {canvasAvailable && !departed && (
         <p className="muted" style={{ fontSize: '0.78rem', fontFamily: 'var(--mono)', marginTop: 8 }}>
-          Drag to orbit · {clearedCount} / {repairRooms.length} systems online
+          Drag to orbit · {clearedCount} / {repairRooms.length} sectors repaired
         </p>
       )}
 
@@ -117,10 +123,11 @@ export default function CourierPanel({
               className={acceptedRoomIndex === index ? 'system-flash' : ''}
               data-online={room.cleared ? 'true' : 'false'}
               aria-pressed={currentRoomIndex === index}
+              disabled={room.locked}
               onClick={() => onSelectRoom(index)}
             >
               <span>{room.name}</span>
-              <span>{room.cleared ? 'Online' : 'Offline'}</span>
+              <span>{room.cleared ? 'Repaired' : room.locked ? 'Locked' : 'Ready'}</span>
             </button>
           </li>
         ))}

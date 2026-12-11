@@ -11,6 +11,19 @@ export async function prepareOrganizers(client) {
   if (!migration.applied) {
     await client.query(await readFile(new URL('../db/organizer-admin.sql', import.meta.url), 'utf8'));
   }
+  const { rows: [ruleBook] } = await client.query(`SELECT EXISTS (
+    SELECT FROM pg_constraint WHERE conrelid = 'bughunt_admin_event'::regclass
+    AND conname IN ('bughunt_admin_event_rulebook_check', 'bughunt_admin_event_judge_recovery_check',
+      'bughunt_admin_event_team_restoration_check')) AS applied`);
+  if (!ruleBook.applied) {
+    await client.query(await readFile(new URL('../db/manual-disqualification.sql', import.meta.url), 'utf8'));
+  }
+  const { rows: [judgeRecovery] } = await client.query(`SELECT EXISTS (
+    SELECT FROM pg_constraint WHERE conrelid = 'bughunt_admin_event'::regclass
+    AND conname IN ('bughunt_admin_event_judge_recovery_check', 'bughunt_admin_event_team_restoration_check')) AS applied`);
+  if (!judgeRecovery.applied) {
+    await client.query(await readFile(new URL('../db/judge-recovery.sql', import.meta.url), 'utf8'));
+  }
 }
 
 export async function createOrganizers(pool) {

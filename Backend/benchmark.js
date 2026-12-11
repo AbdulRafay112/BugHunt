@@ -16,12 +16,14 @@ const { TEST_DATABASE_URL, JUDGE0_URL, JUDGE0_AUTH_TOKEN } = process.env;
 const count = Number(process.env.LOAD_TEAMS ?? 120);
 const concurrency = Number(process.env.JUDGE_WORKERS ?? 4);
 const deadlineMs = Number(process.env.LOAD_JUDGE_DEADLINE_MS ?? 120000);
+const forcedLanguage = process.env.LOAD_LANGUAGE;
+const languages = ['python', 'cpp', 'java'];
 if (!TEST_DATABASE_URL || !Number.isInteger(count) || count < 1 || count > 200 ||
     !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16 ||
-    !Number.isFinite(deadlineMs) || deadlineMs < 1000) {
-  throw new Error('Set TEST_DATABASE_URL, LOAD_TEAMS (1–200), and JUDGE_WORKERS (1–16).');
+    !Number.isFinite(deadlineMs) || deadlineMs < 1000 ||
+    (forcedLanguage && !languages.includes(forcedLanguage))) {
+  throw new Error('Set TEST_DATABASE_URL, LOAD_TEAMS (1–200), JUDGE_WORKERS (1–16), and optionally LOAD_LANGUAGE (python, cpp, or java).');
 }
-const languages = ['python', 'cpp', 'java'];
 const code = {
   python: 'print(42)',
   cpp: '#include <iostream>\nint main() { std::cout << 42; }',
@@ -77,7 +79,7 @@ try {
     '/auth/login', 'POST', { teamName: 'Load Team ' + (index + 1), accessCode: testCode }, null, 200,
   ))));
   const teams = await Promise.all(logins.map(async ({ result }, index) => {
-    const language = languages[index % languages.length];
+    const language = forcedLanguage || languages[index % languages.length];
     await request('/me/language', 'PUT', { language }, result.token, 200);
     return {
       token: result.token,
@@ -86,11 +88,13 @@ try {
   }));
   console.log('Login p95: ' + p95(logins.map(row => row.ms)) + ' ms');
 
+  const burstStarted = performance.now();
   const receipts = await Promise.all(teams.map(({ token, body }) =>
     measure(() => request('/submissions', 'POST', body, token, 202))));
   assert.equal(new Set(receipts.map(row => row.result.submissionId)).size, count);
   const receiptP95 = p95(receipts.map(row => row.ms));
   console.log(count + ' simultaneous submits, receipt p95: ' + receiptP95 + ' ms');
+  console.log('All receipts acknowledged in ' + Math.round(performance.now() - burstStarted) + ' ms');
   const first = teams[0];
   const retry = await request('/submissions', 'POST', first.body, first.token, 200);
   assert.equal(retry.submissionId, receipts[0].result.submissionId);
@@ -100,6 +104,8 @@ try {
     ? createJudge0({ url: JUDGE0_URL, authToken: JUDGE0_AUTH_TOKEN })
     : { async judge(job) { await sleep(20); return { status: 'accepted', passed: job.content.tests.length }; } };
   const judged = [];
+  const judgeTimes = [];
+  let retries = 0;
   const judgingStarted = performance.now();
   async function drain() {
     while (performance.now() - judgingStarted < deadlineMs) {
@@ -112,9 +118,12 @@ try {
         continue;
       }
       try {
-        await queue.finish(job, await judge.judge(job));
-        judged.push(performance.now() - judgingStarted);
+        const measurement = await measure(() => judge.judge(job));
+        await queue.finish(job, measurement.result);
+        judgeTimes.push(measurement.ms);
+        judged.push(performance.now() - burstStarted);
       } catch {
+        retries += 1;
         await queue.retry(job);
       }
     }
@@ -129,6 +138,10 @@ try {
   const leaderboard = await request('/public/leaderboard', 'GET', null, null, 200);
   assert.equal(leaderboard.length, count);
   assert.ok(leaderboard.every(row => row.totalPoints === 10));
+  const median = values => Math.round([...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]);
+  console.log(JSON.stringify({ workers: concurrency, language: forcedLanguage || 'mixed', retries,
+    firstVerdictMs: Math.round(Math.min(...judged)), medianVerdictMs: median(judged),
+    lastVerdictMs: Math.round(Math.max(...judged)), medianJudgeMs: median(judgeTimes) }));
   console.log((JUDGE0_URL ? 'Live Judge0' : 'Simulated judge') + ' verdict p95 after burst: ' + p95(judged) + ' ms');
   console.log('Queue drained in ' + Math.round(performance.now() - judgingStarted) + ' ms. All points accounted for.');
 } finally {

@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { LANGUAGES, LANGUAGE_MAP, fmtTime } from '@/lib/gameData';
 import SignalTransmission from './SignalTransmission';
+import CapsuleViewport from './CapsuleViewport';
 
 const steps = ['01 Sign in', '02 Language', '03 Standby'];
 const transmissions = [
-  ['Incoming transmission', 'We’ve lost', 'contact.', 'A courier has gone silent. Connect your team and stand by for diagnostics.'],
+  ['Incoming transmission', 'We’ve lost', 'contact.', 'A systems cascade forced your crew into an emergency capsule. The courier has gone dark.'],
   ['Team verified', 'Set your', 'loadout.', 'Pick the language your crew will use to diagnose and repair the ship.'],
   ['Signal acquired', 'Hold for', 'launch.', 'Your crew is checked in. Mission control will open Round 1.'],
 ];
@@ -192,11 +193,18 @@ export default function SignalCheckIn({
   async function submit(event, work) {
     event.preventDefault();
     if (busy) return;
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    if (step === 0 && !data.get('teamName')?.trim()) {
+      setFailure({ step, message: 'Enter your team name.' });
+      form.elements.teamName.focus();
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {
       await work(data);
+      if (step === 0) form.reset();
     } catch (error) {
       setFailure({ step, message: error.message || 'Connection interrupted. Please try again.' });
     } finally {
@@ -215,10 +223,12 @@ export default function SignalCheckIn({
         transition={{ duration: reduceMotion ? 0 : 0.45, ease: 'easeOut' }}
       >
         <p className="signal-eyebrow" style={{ justifyContent: 'center' }}>Intermission</p>
-        <h2>Mission break.</h2>
+        <h2>The courier is in sight.</h2>
         <p className="signal-support" style={{ maxWidth: 460, marginInline: 'auto' }}>
-          Take a breather before repairing the courier. Mission control will open Round 2 when ready.
+          The capsule is following the emergency beacon. Through the glass, you can just make out the hull. Mission Control will clear you to dock when Round 2 opens.
         </p>
+
+        <CapsuleViewport phase="approach" />
 
         <div className="signal-break-clock" role="timer" aria-label="Break time remaining">
           <span>{fmtTime(remaining)}</span>
@@ -227,12 +237,7 @@ export default function SignalCheckIn({
 
         <details className="signal-intel" open>
           <summary>Round 2 briefing</summary>
-          <p>Three ship repairs in 60 minutes. Choose any system to start once Round 2 opens.</p>
-          <ul>
-            <li><strong>Life Support.</strong> Check the sensor before trusting the reading.</li>
-            <li><strong>Navigation.</strong> The shortest route still has to be safe.</li>
-            <li><strong>Thrusters.</strong> The engines have different limits.</li>
-          </ul>
+          <p>Mission Control has the courier in range. In Core Meltdown, use the repair link to fix 10 object-oriented failures and bring the ship back online. You have 75 minutes. Each accepted fix unlocks the next sector and earns 5 marks.</p>
         </details>
 
         <dl className="signal-telemetry">
@@ -295,20 +300,22 @@ export default function SignalCheckIn({
             <>
               <h2 ref={stepHeading} tabIndex={-1}>{heading}</h2>
               <p className="signal-support">Enter your team name and access code.</p>
-              <form onSubmit={event => submit(event, data => onLogin(data.get('teamName'), data.get('accessCode')))}>
+              <form autoComplete="off" aria-busy={busy} onSubmit={event => submit(event, data => onLogin(data.get('teamName').trim(), data.get('accessCode')))}>
+                {failureMessage && <p id="team-login-error" className="signal-error signal-login-error" role="alert">{failureMessage}</p>}
                 <label className="signal-field">Team name
-                  <input name="teamName" autoComplete="username" maxLength={100} placeholder="e.g. Nova Squad" required />
+                  <input name="teamName" autoComplete="off" aria-describedby={failureMessage ? 'team-login-error' : undefined}
+                    maxLength={100} placeholder="e.g. Nova Squad" required />
                 </label>
                 <label className="signal-field">Access code
-                  <input name="accessCode" type="password" autoComplete="current-password" maxLength={256} placeholder="Enter access code" required />
+                  <input name="accessCode" type="password" autoComplete="new-password" aria-describedby={failureMessage ? 'team-login-error' : undefined}
+                    maxLength={256} placeholder="Enter access code" required />
                 </label>
-                {failureMessage && <p className="signal-error" role="alert">{failureMessage}</p>}
                 <button className="signal-primary" disabled={busy || restoring}>
                   {restoring ? 'Checking session…' : busy ? 'Connecting…' : 'Connect team'} <span aria-hidden="true">↗</span>
                 </button>
                 <details className="signal-intel">
                   <summary>Event rules</summary>
-                  <p>Pick one language for your team. Round 1 opens when organizers start it. Keep this tab visible during a running round to stay in the competition.</p>
+                  <p>Pick one language for both rounds. Use the arena editor and standard library. AI tools, phones, external editors, notes, and sharing answers are prohibited. The first tab switch is a warning for the whole event. The second disqualifies the team.</p>
                 </details>
               </form>
             </>
@@ -368,12 +375,7 @@ export default function SignalCheckIn({
               </div>
               <details className="signal-intel">
                 <summary>Incoming mission briefing</summary>
-                <p>Round 1 is diagnostics across Levels 1–3 (5 challenges). Look for skipped items, shared object state, and boundary cases. In Round 2, you’ll repair the 3D courier systems:</p>
-                <ul>
-                  <li><strong>Life Support.</strong> Check the sensor before trusting the reading.</li>
-                  <li><strong>Navigation.</strong> The shortest route still has to be safe.</li>
-                  <li><strong>Thrusters.</strong> The engines have different limits.</li>
-                </ul>
+                <p>Your crew is drifting in an emergency capsule. In Hull Breach Triage, debug 20 signal fragments in 60 minutes to locate the courier and recover its diagnostics. In Core Meltdown, you’ll get 75 minutes to repair the ship. Each round is worth 50 marks. Fewer wrong attempts wins a points tie.</p>
               </details>
               <dl className="signal-telemetry">
                 <div><dt>Team</dt><dd>{team.name}</dd></div>

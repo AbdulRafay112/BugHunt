@@ -1,7 +1,41 @@
 import { transaction } from '../postgres.js';
 
-export function createAdminOperations(pool) {
+export function createAdminOperations(pool, rounds) {
   return {
+    async disqualifyTeam(teamId, reason, organizer) {
+      return transaction(pool, async client => {
+        const { rows: [team] } = await client.query(
+          'SELECT disqualified_at FROM bughunt_team WHERE id = $1 FOR UPDATE', [teamId]);
+        if (!team) return 'missing';
+        if (team.disqualified_at) return 'conflict';
+        await client.query('SELECT id FROM bughunt_round ORDER BY id FOR SHARE');
+        const state = await rounds.currentRound(client);
+        await client.query(`UPDATE bughunt_team SET disqualified_at = clock_timestamp(),
+          disqualified_round_id = $2 WHERE id = $1`, [teamId, state.roundNo]);
+        await client.query('DELETE FROM bughunt_session WHERE team_id = $1', [teamId]);
+        await client.query(`INSERT INTO bughunt_admin_event (organizer, action, team_id, message)
+          VALUES ($1, 'disqualification', $2, $3)`, [organizer, teamId, reason]);
+        return 'disqualified';
+      });
+    },
+    async restoreTeam(teamId, reason, organizer) {
+      return transaction(pool, async client => {
+        const { rows: [team] } = await client.query(
+          'SELECT disqualified_at FROM bughunt_team WHERE id = $1 FOR UPDATE', [teamId]);
+        if (!team) return 'missing';
+        if (!team.disqualified_at) return 'conflict';
+        const { rowCount } = await client.query(`SELECT 1 FROM bughunt_tab_switch
+          WHERE team_id = $1 AND strike = 2 AND cleared_at IS NULL`, [teamId]);
+        if (!rowCount) return 'conflict';
+        await client.query(`UPDATE bughunt_tab_switch SET cleared_at = clock_timestamp()
+          WHERE team_id = $1 AND cleared_at IS NULL`, [teamId]);
+        await client.query(`UPDATE bughunt_team SET disqualified_at = NULL, disqualified_round_id = NULL
+          WHERE id = $1`, [teamId]);
+        await client.query(`INSERT INTO bughunt_admin_event (organizer, action, team_id, message)
+          VALUES ($1, 'team_restore', $2, $3)`, [organizer, teamId, reason]);
+        return 'restored';
+      });
+    },
     async releaseTeamSession(teamId, sessionId, reason, organizer) {
       return transaction(pool, async client => {
         const { rowCount } = await client.query('SELECT id FROM bughunt_team WHERE id = $1 FOR UPDATE', [teamId]);
@@ -65,6 +99,19 @@ export function createAdminOperations(pool) {
         FROM bughunt_submission s JOIN bughunt_team t ON t.id = s.team_id
         WHERE s.status = 'internal_error' ORDER BY s.submitted_at DESC, s.id DESC LIMIT 30`);
       return rows;
+    },
+    async retryJudgeErrors(organizer) {
+      return transaction(pool, async client => {
+        const { rowCount } = await client.query(`SELECT 1 FROM bughunt_worker_status
+          WHERE id = 1 AND judge_reachable AND seen_at > now() - interval '30 seconds'`);
+        if (!rowCount) return null;
+        const { rowCount: requeued } = await client.query(`UPDATE bughunt_submission
+          SET status = 'queued', attempts = 0, available_at = now(), lease_token = NULL, lease_until = NULL
+          WHERE status = 'internal_error'`);
+        if (requeued) await client.query(`INSERT INTO bughunt_admin_event (organizer, action, message)
+          VALUES ($1, 'judge_retry', $2)`, [organizer, `Requeued ${requeued} failed judging receipts.`]);
+        return { requeued };
+      });
     },
   };
 }

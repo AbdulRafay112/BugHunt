@@ -4,26 +4,33 @@ import { MAX_JUDGE_DURATION_MS } from '../judge0.js';
 
 const leaseSeconds = Math.ceil(MAX_JUDGE_DURATION_MS / 1000) + 30;
 
-export function createJudgingQueue(pool) {
+export function createJudgingQueue(pool, { javaWorkers = null } = {}) {
   return {
     async claim() {
-      const lease = randomUUID();
-      await pool.query(`
-        UPDATE bughunt_submission SET status = 'internal_error', lease_token = NULL, lease_until = NULL
-        WHERE status = 'running' AND lease_until <= now() AND attempts >= 3`);
-      const { rows: [job] } = await pool.query(`
-        WITH next AS (
-          SELECT id FROM bughunt_submission
-          WHERE attempts < 3 AND ((status = 'queued' AND available_at <= now())
-            OR (status = 'running' AND lease_until <= now()))
-          ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
-        )
-        UPDATE bughunt_submission s SET status = 'running', attempts = s.attempts + 1,
-          lease_token = $1, lease_until = now() + $2 * interval '1 second'
-        FROM next, bughunt_challenge c
-        WHERE s.id = next.id AND c.id = s.challenge_id
-        RETURNING s.id, s.team_id, s.challenge_id, s.language, s.code, s.attempts, c.content`, [lease, leaseSeconds]);
-      return job && { ...job, lease };
+      return transaction(pool, async client => {
+        if (javaWorkers !== null) await client.query('SELECT pg_advisory_xact_lock(19701254)');
+        const lease = randomUUID();
+        await client.query(`
+          UPDATE bughunt_submission SET status = 'internal_error', lease_token = NULL, lease_until = NULL
+          WHERE status = 'running' AND lease_until <= now() AND attempts >= 3`);
+        const { rows: [job] } = await client.query(`
+          WITH next AS (
+            SELECT id FROM bughunt_submission
+            WHERE attempts < 3 AND ((status = 'queued' AND available_at <= now())
+              OR (status = 'running' AND lease_until <= now()))
+            AND ($3::integer IS NULL OR language <> 'java' OR (
+              SELECT count(*) FROM bughunt_submission
+              WHERE language = 'java' AND status = 'running' AND lease_until > now()
+            ) < $3)
+            ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+          )
+          UPDATE bughunt_submission s SET status = 'running', attempts = s.attempts + 1,
+            lease_token = $1, lease_until = now() + $2 * interval '1 second'
+          FROM next, bughunt_challenge c
+          WHERE s.id = next.id AND c.id = s.challenge_id
+          RETURNING s.id, s.team_id, s.challenge_id, s.language, s.code, s.attempts, c.content`, [lease, leaseSeconds, javaWorkers]);
+        return job && { ...job, lease };
+      });
     },
 
     async retry(job) {

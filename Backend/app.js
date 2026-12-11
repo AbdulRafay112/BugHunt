@@ -2,10 +2,10 @@ import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { cors, error, handleError } from './http.js';
 import { createMockGame } from './models/mock-game.js';
-import { createApiRouter } from './routes/api.js';
+import { createApiRouter, loginRateLimited } from './routes/api.js';
 
 export function createApp({ origins = [], now = Date.now, judgeDelayMs = 1200,
-  game = createMockGame({ now, judgeDelayMs }), trustProxy = false, limitLogin = false,
+  game = createMockGame({ now, judgeDelayMs }), trustProxy = false, limitLogin = true,
   roundAdminKey, secureOrganizerCookie = false } = {}) {
   const app = express();
   app.set('trust proxy', trustProxy);
@@ -19,7 +19,7 @@ export function createApp({ origins = [], now = Date.now, judgeDelayMs = 1200,
       limit: 250,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      handler: (_req, res) => error(res, 429, 'rate_limited', 'Try signing in again in a minute.'),
+      handler: loginRateLimited,
     }));
   }
 

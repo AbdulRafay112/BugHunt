@@ -1,6 +1,24 @@
-# Bug Hunt admin panel QA
+# Bug Hunt
 
-Use `backend/qa-team-login` to test the organizer panel and how its controls affect the player screens. Each fresh QA database has 30 dummy teams and two placeholders, **Thruster Sum** in Round 1 and **Correct the Heading** in Round 2. They let organizers open both rounds during rehearsal. The actual question banks and round gameplay are for the next phase.
+Bug Hunt is a two-round coding competition. Teams sign in with an organizer-issued access code, choose C++17, Java, or Python, and wait for the organizer to start. Teams solve programming repairs to transmit a rescue signal in Round 1, then unlock spaceship repairs in order in Round 2. Organizers control the contest from `/admin`, and `/projector` shows the live standings.
+
+Use `backend/qa-team-login` for team and organizer rehearsal. Each fresh QA database has 30 dummy teams and two challenges, **Thruster Sum** in Round 1 and **Correct the Heading** in Round 2. The quick-start stack covers the web app, API, and PostgreSQL. Full verdict and performance testing requires the worker and a reachable Judge0 instance. Follow the [deployment and recovery runbook](Backend/deploy/README.md) for that setup.
+
+## How it works
+
+```text
+Team, organizer, and projector browsers
+                   |
+         Next.js pages and /api proxy
+                   |
+              Express API
+                   |
+  PostgreSQL (clock, sessions, drafts, receipts, scores)
+                   |
+            Bug Hunt worker  <-->  Judge0
+```
+
+The API saves a submission and returns a receipt. The worker takes the saved job, sends its tests to Judge0, and records the verdict and points in PostgreSQL. The player and organizer screens poll the API for updates. The server owns round deadlines and accepts or rejects submissions against those deadlines. A stale browser clock cannot extend a round.
 
 ## Start a fresh rehearsal
 
@@ -22,7 +40,7 @@ Use `backend/qa-team-login` to test the organizer panel and how its controls aff
 
 4. Open the **Team site** and **Admin** URLs printed by the command. The first build can take several minutes. Use the same origin and port for all requests in that rehearsal. Open `/api/health` on that origin and expect `{"ok":true}`.
 
-Each run creates its own database, project name, and free localhost port. The script also creates the organizer account and prints a `docker compose ... stop` command for that run. Stopping or restarting its containers keeps the database. Run the script again for a clean contest. Keep two rehearsals in separate browser profiles if you need both organizer sessions open, since cookies are shared across ports on the same hostname.
+Each run creates its own database, project name, and free localhost port. The script also creates the organizer account and prints a `docker compose ... stop` command for that run. Stopping or restarting its containers keeps the database. Run the script again for a clean contest. Each local preview port has its own organizer session. Older preview builds can be opened in a separate browser profile if their sessions conflict.
 
 ### Run at a fixed port on Windows, macOS, or Linux
 
@@ -96,16 +114,36 @@ Start with organizer sign-in, then use dummy teams to see how the controls affec
 | Release a session | Find a signed-in team in the roster, click **Release Session**, and enter a reason. Sign in again using the same code. | The previous session is revoked. The old code still works, and saved language, drafts, and points are retained. |
 | Replace a code | Select a different test team, choose **Replace Code**, supply a reason, and copy the new code. Try the old and then the new code. | The old code and session stop working. The new code signs the team in with its saved progress. The action appears in the audit list. |
 | Two tab switches | During a running round, switch a spare player's tab away and back. Read the warning, then switch away and back again. | The first switch shows a warning and keeps the team signed in. The second signs it out, shows **Team disqualified**, blocks another login even after code replacement, and flags the admin roster. A refresh after the first warning preserves the warning without adding a strike. |
-| Round transition | End Round 1. Extend the break, then choose **Start Round 2 now**. | The player sees the Round 1 completion animation and the break. The break deadline updates and Round 2 opens with a full 60 minutes. |
+| Restore a tab-disqualified team | Restore that team from the roster with a reason. Sign in again using the current code. | The team regains access with its saved work and points, the active strikes are cleared, and an audit entry records the restoration. |
+| Round transition | End Round 1. Extend the break, then choose **Start Round 2 now**. | The player sees the Round 1 completion animation and the break. The break deadline updates and Core Meltdown opens with a full 75 minutes. |
+| Organizer disqualification | Use a spare team in the roster, choose **Disqualify**, enter a reason, and confirm. | The session is revoked, the team is excluded from rankings, and the reason is recorded with the organizer's name. |
+| Projector | Open `/projector` from the admin panel. | The public standings refresh and show counted wrong attempts alongside marks. |
 | Completion and repeat | End Round 2, check the completed state, and run the fresh rehearsal command again. | The finished run keeps its results and Round 1 stays disabled. The new URL is a separate contest with Round 1 ready to start. |
 | Layout and accessibility | Check the player and admin sites at phone and desktop sizes. Try keyboard navigation and reduced-motion settings. | Main controls stay reachable, tables scroll within their panels, messages remain readable, and reduced motion quiets player animations. |
 
 Allow roughly five seconds for round changes and broadcasts to reach the player screen. The countdowns follow the server's time. If your laptop is hosting QA, leave its system clock alone because the database runs there too.
 
+## Rule-book question bank
+
+The official format is 20 Programming Fundamentals repairs in 60 minutes and 10 object-oriented repairs in 75 minutes. Each round is worth 50 marks. Round 1 order is shuffled consistently for each team. Round 2 sectors unlock in order. Rankings use combined marks and then fewer wrong submissions. Compile errors, runtime errors, and timeouts count as failed attempts. Internal judging errors do not count.
+
+Set `"ruleBook": true` in the private contest JSON before importing it into a fresh event database. The importer checks 10 easy questions at 1 mark, 5 medium at 3 marks and 5 hard at 5 marks in Round 1, and 10 at 5 marks in Round 2. Use Round 2 question order in the file to set the repair sequence. Prepare and validate the official bank using the [private question-bank workflow](qa/question-bank-corrections.md). Keep the real roster, archives, hidden tests, reference answers, and generated files outside Git.
+
 ## API and bug reports
 
-For Postman, use the rehearsal origin plus `/api`. Team calls use `Authorization: Bearer <team token>`. Organizer calls use the login cookie. For organizer POSTs in Postman, send `X-BugHunt-Admin: 1` and an `Origin` header matching the rehearsal origin. See the [player API guide](Backend/FRONTEND-INTEGRATION.md) and [organizer API reference](Backend/ADMIN-FRONTEND.md) for route examples.
+For Postman, use the rehearsal origin plus `/api` and keep its cookie jar enabled. Team and organizer sign-ins set separate session cookies. On POST, PUT, and DELETE requests, send an `Origin` header matching the rehearsal origin. Organizer POSTs also need `X-BugHunt-Admin: 1`. The direct Express API still supports bearer tokens for CLI clients. See the [player API guide](Backend/FRONTEND-INTEGRATION.md) and [organizer API reference](Backend/ADMIN-FRONTEND.md) for route examples.
 
-With Node.js 20 or later installed, run `npm.cmd --prefix Backend ci` and `npm.cmd --prefix Backend test` in PowerShell. Set `TEST_DATABASE_URL` to a disposable PostgreSQL database to include the integration tests. Use `npm` in shells that run it directly.
+With Node.js 20 or later installed, run these from the repo root in PowerShell. Use `npm` in shells that run it directly.
+
+```powershell
+npm.cmd --prefix Backend ci
+npm.cmd --prefix Backend test
+npm.cmd --prefix Frontend ci
+npm.cmd --prefix Frontend run build
+```
+
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database and rerun the backend tests to include the database integration cases. Review skipped tests in the output. For live end-to-end judging, test a known good and known bad submission in each of the three languages, verify the score and unlock behavior, then rehearse worker recovery and a 30-team submission burst on the intended event host. A healthy `/api/health` response verifies the app can reach its database. Use the worker smoke test to verify judging separately. Release readiness depends on measured queue and verdict times on the event host.
 
 A QA report should include the commit SHA, browser and device, test name, steps, and the expected and actual results. For API failures, include the route, status, and error code. Keep passwords, bearer tokens, and session cookies out of screenshots and reports.
+
+Use the [Claude Code QA instructions](qa/CLAUDE-CODE-TEST-GUIDE.md) for a full test run, including scoring, concurrent submissions, failure recovery, and deployment readiness.

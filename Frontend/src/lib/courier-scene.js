@@ -1,5 +1,5 @@
 // Canvas renderer for the approved Drift Rescue courier.
-export function createCourierScene(sky, canvas, onDeparture) {
+export function createCourierScene(sky, canvas, onDeparture, { diagnostics = true } = {}) {
   const background = sky.getContext('2d');
   const context = canvas.getContext('2d');
   if (!background || !context) return;
@@ -312,6 +312,7 @@ export function createCourierScene(sky, canvas, onDeparture) {
         context.stroke();
       }
     }
+    if (!diagnostics) return;
     for (const [id, anchor] of Object.entries(anchors)) {
           const [x, y] = project(anchor);
       const online = restored.has(id);
@@ -360,7 +361,7 @@ export function createCourierScene(sky, canvas, onDeparture) {
     drawShip(now, motion.matches ? 0 : flight, thrust);
     if (launchAt !== null && !launched && (motion.matches ? elapsed > 0 : flight === 1)) {
       launched = true;
-      onDeparture();
+      onDeparture?.();
     }
     frameId = requestAnimationFrame(frame);
   }

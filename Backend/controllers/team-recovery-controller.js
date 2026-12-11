@@ -8,6 +8,28 @@ export function createTeamRecoveryController(game) {
     async list(_req, res) {
       return res.json(await game.organizerTeams());
     },
+    async disqualify(req, res) {
+      const { teamId } = req.params;
+      const { reason } = req.body ?? {};
+      if (!validTeamId(teamId) || !validReason(reason)) {
+        return error(res, 400, 'validation_error', 'Provide a team ID and a reason of up to 300 characters.');
+      }
+      const result = await game.disqualifyTeam(Number(teamId), reason.trim(), req.organizer);
+      if (result === 'missing') return error(res, 404, 'not_found', 'Team not found.');
+      if (result === 'conflict') return error(res, 409, 'team_disqualified', 'This team is already disqualified.');
+      return res.status(204).end();
+    },
+    async restore(req, res) {
+      const { teamId } = req.params;
+      const { reason } = req.body ?? {};
+      if (!validTeamId(teamId) || !validReason(reason)) {
+        return error(res, 400, 'validation_error', 'Provide a team ID and a reason of up to 300 characters.');
+      }
+      const result = await game.restoreTeam(Number(teamId), reason.trim(), req.organizer);
+      if (result === 'missing') return error(res, 404, 'not_found', 'Team not found.');
+      if (result === 'conflict') return error(res, 409, 'restore_conflict', 'Only a team disqualified by tab switches can be restored.');
+      return res.status(204).end();
+    },
     async replaceCode(req, res) {
       const { teamId } = req.params;
       const { expectedVersion, reason } = req.body ?? {};

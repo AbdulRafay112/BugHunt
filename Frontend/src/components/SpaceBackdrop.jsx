@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 
-export default function SpaceBackdrop({ isGame }) {
+export default function SpaceBackdrop({ isGame, starsOnly = false }) {
   useEffect(() => {
     document.body.classList.toggle('game', Boolean(isGame));
     return () => {
@@ -12,8 +12,8 @@ export default function SpaceBackdrop({ isGame }) {
 
   return (
     <>
-      <div className="bg-layer bg-login" aria-hidden="true" />
-      <div className="bg-layer bg-game" aria-hidden="true" />
+      {!starsOnly && <div className="bg-layer bg-login" aria-hidden="true" />}
+      {!starsOnly && <div className="bg-layer bg-game" aria-hidden="true" />}
       <div className="bg-shade" aria-hidden="true" />
       <div className="stars" aria-hidden="true" />
     </>

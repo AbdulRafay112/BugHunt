@@ -1,7 +1,7 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { fmtRepairTime, fmtTime } from '@/lib/gameData';
+import { fmtTime } from '@/lib/gameData';
 
 export default function LeaderboardScreen({ rows, teamId, teamName, round, remainingSeconds, error }) {
   const isOwnTeam = (row) => teamId != null ? row.teamId === teamId : row.teamName === teamName;
@@ -56,7 +56,7 @@ export default function LeaderboardScreen({ rows, teamId, teamName, round, remai
               <th scope="col">Round 01</th>
               <th scope="col">Round 02</th>
               <th scope="col">Solved</th>
-              <th scope="col">Repair time</th>
+              <th scope="col">Wrong attempts</th>
             </tr>
           </thead>
           <tbody>
@@ -84,7 +84,7 @@ export default function LeaderboardScreen({ rows, teamId, teamName, round, remai
                   <td>{row.round1Points ?? 0}</td>
                   <td>{row.round2Points ?? 0}</td>
                   <td>{row.challengesSolved ?? 0}</td>
-                  <td>{fmtRepairTime(row.repairTimeSeconds)}</td>
+                  <td>{row.wrongSubmissions ?? 0}</td>
                 </motion.tr>
               );
             })}

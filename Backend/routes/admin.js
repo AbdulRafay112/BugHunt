@@ -60,8 +60,15 @@ export function createAdminRouter(game, { roundAdminKey, secureOrganizerCookie }
   router.get('/teams', recovery.list);
   router.post('/teams/:teamId/replace-code', recovery.replaceCode);
   router.post('/teams/:teamId/release-session', recovery.releaseSession);
+  router.post('/teams/:teamId/disqualify', recovery.disqualify);
+  router.post('/teams/:teamId/restore', recovery.restore);
   router.get('/activity', async (_req, res) => res.json(await game.adminActivity()));
   router.get('/judge-errors', async (_req, res) => res.json(await game.recentJudgeErrors()));
+  router.post('/judge-errors/retry', async (req, res) => {
+    const result = await game.retryJudgeErrors(req.organizer);
+    if (!result) return error(res, 409, 'judge_unavailable', 'Wait for the worker and Judge0 to reconnect before retrying.');
+    return res.json(result);
+  });
   router.get('/overview', async (_req, res) => {
     const [overview, round] = await Promise.all([game.adminOverview(), game.currentRound()]);
     const { workerLastSeenAt, judgeReachable, ...stats } = overview;

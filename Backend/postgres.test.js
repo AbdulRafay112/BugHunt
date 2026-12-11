@@ -14,6 +14,20 @@ import { createPool, transaction } from './postgres.js';
 
 const database = process.env.TEST_DATABASE_URL;
 
+test('the queue limits concurrent Java jobs and still claims another language', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{ points: 10 }]);
+  await pool.query(`INSERT INTO bughunt_submission (team_id, challenge_id, language, code, retry_key, total_tests)
+    VALUES (1,12,'java','example','java-a',2), (1,12,'java','example','java-b',2),
+           (1,12,'python','example','python-a',2)`);
+  const queue = createJudgingQueue(pool, { javaWorkers: 1 });
+  const jobs = await Promise.all([queue.claim(), queue.claim()]);
+  assert.deepEqual(jobs.map(job => job.language).sort(), ['java', 'python']);
+  assert.equal(await queue.claim(), undefined);
+  await queue.finish(jobs.find(job => job.language === 'java'), { status: 'wrong_answer', passed: 0 });
+  assert.equal((await queue.claim()).language, 'java');
+});
+
 async function listen(server, t) {
   server.listen(0, '127.0.0.1');
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -121,6 +135,21 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
   }
   assert.equal((await rebuilt.findSubmission(team, String(retry.body.submissionId))).status, 'internal_error');
   assert.equal((await rebuilt.summary(team)).wrongSubmissions, 0);
+
+  const failedReceipt = await rebuilt.findSubmission(team, String(retry.body.submissionId));
+  assert.equal(await rebuilt.retryJudgeErrors('test-organizer'), null);
+  await pool.query('INSERT INTO bughunt_worker_status VALUES (1, now(), true)');
+  await pool.query(`UPDATE bughunt_round SET started_at = now() - interval '2 minutes', ends_at = now() - interval '1 minute' WHERE id = 1`);
+  const replays = await Promise.all([rebuilt.retryJudgeErrors('test-organizer'), rebuilt.retryJudgeErrors('test-organizer')]);
+  assert.deepEqual(replays.map(result => result.requeued).sort(), [0, 1]);
+  const recovered = await queue.claim();
+  assert.equal(recovered.id, failedReceipt.id);
+  await queue.finish(recovered, await judge.judge(recovered));
+  const recoveredReceipt = await rebuilt.findSubmission(team, String(recovered.id));
+  assert.equal(recoveredReceipt.status, 'accepted');
+  assert.deepEqual(recoveredReceipt.submittedAt, failedReceipt.submittedAt);
+  assert.equal((await rebuilt.standings())[0].totalPoints, 10);
+  assert.equal((await rebuilt.adminActivity()).filter(event => event.action === 'judge_retry').length, 1);
 });
 
 test('Organizers control the round clock and teams can only enter the open round', { skip: !database }, async t => {
@@ -128,7 +157,7 @@ test('Organizers control the round clock and teams can only enter the open round
   await transaction(pool, prepareRounds);
   await pool.query('INSERT INTO bughunt_round (id) VALUES (1)');
   await pool.query(`INSERT INTO bughunt_challenge (id, position, content, round_id)
-    VALUES (12, 1, $1, 1), (22, 1, $1, 2)`, [{
+    VALUES (12, 1, $1, 1), (22, 1, $1, 2), (23, 2, $1, 2)`, [{
     title: 'Example', points: 10, starter: { python: 'print(0)' },
     sampleTests: [], tests: [{ input: '', expectedOutput: '5' }],
   }]);
@@ -190,15 +219,32 @@ test('Organizers control the round clock and teams can only enter the open round
     ends_at = now() - interval '16 minutes' WHERE id = 1`);
   assert.equal((await status()).body.status, 'scheduled');
   assert.equal((await change(2, 'start')).body.status, 'running');
-  assert.deepEqual((await list()).body.map(question => question.id), [22]);
+  assert.deepEqual((await list()).body.map(({ id, status }) => [id, status]), [[22, 'open'], [23, 'locked']]);
+  assert.equal((await request('/challenges/23', 'GET', null, token)).status, 403);
+  assert.equal((await submission(23, 'skip-sector')).body.error.code, 'sector_locked');
   assert.equal((await submission(12, 'past-round')).status, 404);
   await pool.query("UPDATE bughunt_submission SET submitted_at = now() - interval '10 seconds'");
   assert.equal((await submission(22, 'round-two')).status, 202);
   await queue.finish(await queue.claim(), { status: 'accepted', passed: 1 });
+  assert.deepEqual((await list()).body.map(({ id, status }) => [id, status]), [[22, 'solved'], [23, 'open']]);
+  assert.equal((await request('/challenges/23', 'GET', null, token)).status, 200);
   const [standing] = (await request('/public/leaderboard', 'GET')).body;
   assert.equal(standing.round1Points, 10);
   assert.equal(standing.round2Points, 10);
   assert.equal(standing.totalPoints, 20);
+  const { rows: [rival] } = await pool.query(
+    'INSERT INTO bughunt_team (name, code_hash) VALUES ($1, $2) RETURNING id', ['Tie-break rival', 'fixture']);
+  const { rows: [rivalSolve] } = await pool.query(`INSERT INTO bughunt_submission
+    (team_id, challenge_id, language, code, retry_key, total_tests, status)
+    VALUES ($1, 22, 'python', 'print(5)', 'rival-solve', 1, 'accepted') RETURNING id`, [rival.id]);
+  await pool.query('INSERT INTO bughunt_solve VALUES ($1, 22, $2, 20)', [rival.id, rivalSolve.id]);
+  await pool.query(`INSERT INTO bughunt_submission
+    (team_id, challenge_id, language, code, retry_key, total_tests, status) VALUES
+    ($1, 22, 'python', 'print(1)', 'rival-fail', 1, 'wrong_answer'),
+    ($1, 22, 'python', 'print(1)', 'rival-internal', 1, 'internal_error')`, [rival.id]);
+  const leaderboard = (await request('/public/leaderboard', 'GET')).body;
+  assert.deepEqual(leaderboard.map(({ rank, totalPoints, wrongSubmissions }) =>
+    [rank, totalPoints, wrongSubmissions]), [[1, 20, 0], [2, 20, 1]]);
   assert.equal((await change(2, 'pause')).body.status, 'paused');
   assert.equal((await change(2, 'end', {}, token)).status, 401);
   assert.equal((await change(2, 'end')).body.status, 'ended');
@@ -241,7 +287,7 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   const teams = (await request('/admin/teams', 'GET', null, roundAdminKey)).body;
   assert.deepEqual(teams[0], { id: first.team.id, name: 'Nova Squad', language: 'python', codeVersion: 1,
     sessionId: teams[0].sessionId, sessionExpiresAt: teams[0].sessionExpiresAt,
-    disqualifiedAt: null, disqualifiedRoundNo: null });
+    disqualifiedAt: null, disqualifiedRoundNo: null, canRestore: false });
   assert.ok(teams[0].sessionId && teams[0].sessionExpiresAt);
   const release = await request('/admin/teams/' + first.team.id + '/release-session', 'POST',
     { sessionId: teams[0].sessionId, reason: 'Team switched devices' }, roundAdminKey);
@@ -297,10 +343,32 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   const disqualified = (await request('/admin/teams', 'GET', null, roundAdminKey)).body[0];
   assert.equal(disqualified.disqualifiedRoundNo, 1);
   assert.ok(disqualified.disqualifiedAt);
+  assert.equal(disqualified.canRestore, true);
   assert.equal(disqualified.sessionId, null);
   const replacement = (await request(path, 'POST', { expectedVersion: 2, reason: 'Code rotation' }, roundAdminKey)).body;
   assert.equal((await signIn(replacement.accessCode)).body.error.code, 'team_disqualified');
-  assert.equal((await game.standings())[0].totalPoints, 10);
+  assert.ok(!(await game.standings()).some(row => row.teamId === first.team.id));
+  assert.equal((await game.summary(first.team)).points, 10);
+  const restorePath = `/admin/teams/${first.team.id}/restore`;
+  const recovery = { reason: 'Organizer confirmed an accidental tab switch' };
+  assert.equal((await request(restorePath, 'POST', recovery, other.token)).status, 401);
+  assert.equal((await request(restorePath, 'POST', { reason: ' ' }, roundAdminKey)).status, 400);
+  const restorations = await Promise.all([
+    request(restorePath, 'POST', recovery, roundAdminKey),
+    request(restorePath, 'POST', recovery, roundAdminKey),
+  ]);
+  assert.deepEqual(restorations.map(result => result.status).sort(), [204, 409]);
+  assert.equal((await request('/me', 'GET', null, warnedToken)).status, 401);
+  const reentry = await signIn(replacement.accessCode);
+  assert.equal(reentry.status, 200);
+  assert.equal(reentry.body.team.tabSwitches ?? 0, 0);
+  assert.equal(reentry.body.team.language, 'python');
+  assert.equal((await request('/drafts/12/python', 'GET', null, reentry.body.token)).body.code, 'print(5)');
+  assert.equal((await game.standings()).find(row => row.teamId === first.team.id).totalPoints, 10);
+  assert.deepEqual((await reportSwitch(firstSwitch, reentry.body.token)).body, warning);
+  assert.equal((await pool.query('SELECT 1 FROM bughunt_tab_switch WHERE cleared_at IS NOT NULL')).rowCount, 2);
+  assert.deepEqual((await game.adminActivity()).filter(event => event.action === 'team_restore')
+    .map(({ organizer, message }) => ({ organizer, message })), [{ organizer: 'service-key', message: recovery.reason }]);
 });
 
 test('organizer sessions protect event controls and attribute recovery and announcements', { skip: !database }, async t => {
@@ -363,7 +431,7 @@ test('organizer sessions protect event controls and attribute recovery and annou
     extended.intermissionEndsAt);
   const jumped = (await admin('/rounds/2/start', { body: { skipIntermission: true } })).body;
   assert.equal(jumped.status, 'running');
-  assert.equal(Date.parse(jumped.endsAt) - Date.parse(jumped.startedAt), 60 * 60_000);
+  assert.equal(Date.parse(jumped.endsAt) - Date.parse(jumped.startedAt), 75 * 60_000);
   assert.equal(jumped.intermissionEndsAt, jumped.startedAt);
   assert.equal((await admin('/rounds/2/extend-break', { body: extension })).status, 409);
   assert.equal((await admin('/judge-errors')).body.length, 0);
@@ -385,9 +453,15 @@ test('organizer sessions protect event controls and attribute recovery and annou
   const announcement = await admin('/announcements', { body: { message: 'Judge service recovered.' } });
   assert.equal(announcement.status, 201);
   assert.deepEqual((await request('/announcements/latest', { headers: activeTeam })).body, announcement.body);
+  const disqualify = `/teams/${firstTeam.id}/disqualify`;
+  assert.equal((await admin(disqualify, { body: { reason: 'Confirmed fair play violation' } })).status, 204);
+  assert.equal((await request('/me', { headers: activeTeam })).status, 401);
+  assert.equal((await request('/auth/login', teamOptions)).body.error.code, 'team_disqualified');
+  assert.equal((await admin(disqualify, { body: { reason: 'Repeated click' } })).status, 409);
+  assert.equal((await admin(`/teams/${firstTeam.id}/restore`, { body: { reason: 'Manual disqualification' } })).status, 409);
   const activity = (await admin('/activity')).body;
   assert.deepEqual(new Set(activity.map(item => item.action)),
-    new Set(['start', 'end', 'extend-break', 'session_release', 'announcement']));
+    new Set(['start', 'end', 'extend-break', 'session_release', 'announcement', 'disqualification']));
   assert.ok(activity.every(item => item.organizer === username));
   const logout = await admin('/logout', { method: 'POST' });
   assert.equal(logout.status, 204);

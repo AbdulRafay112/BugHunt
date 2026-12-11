@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { transaction } from '../postgres.js';
+import { roundMinutes } from './competition-rules.js';
 
 const minute = 60_000;
 const intermission = 15 * minute;
@@ -73,7 +74,7 @@ export function createRoundControls(pool, challenges) {
               return { conflict: 'Load this round’s questions before starting it.' };
             }
             start = serverTime;
-            end = new Date(serverTime.getTime() + 60 * minute);
+            end = new Date(serverTime.getTime() + roundMinutes[roundNo] * minute);
             if (status === 'intermission') breakDeadline = serverTime;
             break;
           case 'pause':
