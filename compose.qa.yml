@@ -20,7 +20,12 @@ services:
       DATABASE_URL: postgres://qa:local-qa-postgres-only@postgres:5432/bughunt_qa
       CONTEST_FILE: /fixtures/contest.json
     volumes:
-      - ./qa/contest.json:/fixtures/contest.json:ro
+      - type: bind
+        source: ${QA_CONTEST_FILE:-./qa/contest.json}
+        target: /fixtures/contest.json
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       postgres:
         condition: service_healthy
@@ -53,5 +58,19 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  worker:
+    profiles: ["judge"]
+    build: ./Backend
+    command: ["node", "worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://qa:local-qa-postgres-only@postgres:5432/bughunt_qa
+      JUDGE0_URL: ${JUDGE0_URL:-http://host.docker.internal:2358}
+      JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    init: true
+    stop_grace_period: 140s
 volumes:
   rehearsal:

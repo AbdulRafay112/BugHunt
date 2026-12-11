@@ -42,6 +42,19 @@ The API saves a submission and returns a receipt. The worker takes the saved job
 
 Each run creates its own database, project name, and free localhost port. The script also creates the organizer account and prints a `docker compose ... stop` command for that run. Stopping or restarting its containers keeps the database. Run the script again for a clean contest. Each local preview port has its own organizer session. Older preview builds can be opened in a separate browser profile if their sessions conflict.
 
+### Rehearse with all 30 questions
+
+Get the organizer's full-bank QA ZIP through your private team channel and extract it outside the repository. The package uses the same dummy team accounts listed below. Give Claude Code access to the extracted directory when it needs to validate the whole bank. Run this from the repo root and replace the example path with your extracted `contest.json` path.
+
+```powershell
+$env:JUDGE0_URL = 'http://host.docker.internal:2358'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\qa\start-rehearsal.ps1 -ContestFile 'C:\Private\BugHunt-Full-Bank-QA\contest.json' -WithJudge
+```
+
+The Judge0 address must be reachable from inside Docker. The example works when Judge0 is published on port 2358 of the Docker Desktop host. If your instance requires authentication, set `JUDGE0_AUTH_TOKEN` locally. Omit `-WithJudge` for a question and admin rehearsal without verdicts. When it is enabled, use `docker compose -p <project-name> -f compose.qa.yml --profile judge exec worker node check-judge.js` to verify live judging. The launcher creates a fresh database with 20 Round 1 and 10 Round 2 questions. Start the rounds from `/admin`.
+
+On a shell without PowerShell, set `QA_CONTEST_FILE` to the absolute fixture path, then add `--profile judge` to the fixed-port Compose commands below for live judging. Use a fresh Compose project name so it gets a fresh database.
+
 ### Run at a fixed port on Windows, macOS, or Linux
 
 Use the same commands on a new clone or to bring back the default QA database.
