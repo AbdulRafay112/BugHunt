@@ -3,6 +3,7 @@
 !package-lock.json
 !app.js
 !check-judge.js
+!check-worker-ready.js
 !fixtures.js
 !http.js
 !judge0.js
