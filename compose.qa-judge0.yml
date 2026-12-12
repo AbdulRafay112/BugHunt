@@ -5,6 +5,11 @@ x-judge0: &judge0
   networks: [judge]
 
 services:
+  postgres:
+    healthcheck:
+      start_period: 120s
+      timeout: 5s
+
   judge-server:
     <<: *judge0
     volumes:
