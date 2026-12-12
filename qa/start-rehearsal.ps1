@@ -1,16 +1,19 @@
 param(
     [string]$ContestFile,
-    [switch]$WithJudge
+    [switch]$WithJudge,
+    [switch]$WithLocalJudge
 )
 
 $ErrorActionPreference = 'Stop'
+if ($WithJudge -and $WithLocalJudge) { throw 'Choose either the existing Judge0 or the bundled Judge0.' }
 
 $composeFile = Join-Path $PSScriptRoot '../compose.qa.yml'
 $project = 'bughunt-rehearsal-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $previousPort = $env:QA_WEB_PORT
 $previousContestFile = $env:QA_CONTEST_FILE
 $composeArgs = @('compose', '-p', $project, '-f', $composeFile)
-if ($WithJudge) { $composeArgs += @('--profile', 'judge') }
+if ($WithLocalJudge) { $composeArgs += @('-f', (Join-Path $PSScriptRoot '../compose.qa-judge0.yml')) }
+if ($WithJudge -or $WithLocalJudge) { $composeArgs += @('--profile', 'judge') }
 
 try {
     if ($ContestFile) {
@@ -33,10 +36,18 @@ try {
 
     Write-Host "Team site: $url/"
     Write-Host "Admin: $url/admin"
+    if ($WithLocalJudge) {
+        $judgeAddress = docker @composeArgs port judge-server 2358
+        if ($LASTEXITCODE -ne 0 -or $judgeAddress -notmatch '^127\.0\.0\.1:(\d+)$') {
+            throw 'Docker did not report the host port for Judge0.'
+        }
+        Write-Host "Judge0 ready for Python, C++17 and Java: http://$judgeAddress"
+    }
     Write-Host 'Team: QA Team 01 / BugHunt-QA-Team-01-Only'
     Write-Host 'Organizer: qa-organizer / BugHunt-QA-Organizer-Only'
 } finally {
     $env:QA_WEB_PORT = $previousPort
-    $profileArg = if ($WithJudge) { '--profile judge ' } else { '' }
-    Write-Host ('Stop this rehearsal: docker compose -p {0} -f "{1}" {2}stop' -f $project, $composeFile, $profileArg)
+    $command = 'docker ' + (($composeArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+    Write-Host "Stop this rehearsal: $command stop"
+    Write-Host "View rehearsal logs: $command logs --tail 60"
 }

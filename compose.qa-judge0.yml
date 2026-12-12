@@ -1,0 +1,77 @@
+x-judge0: &judge0
+  image: mrkushalsm/judge0@sha256:d60605ad448453ac3754629bc7121d379cf691e0c091aabbc03ff2886b2626b2
+  platform: linux/amd64
+  privileged: true
+  networks: [judge]
+
+services:
+  judge-server:
+    <<: *judge0
+    volumes:
+      - ./qa/judge0/judge0.conf:/judge0.conf:ro
+    ports:
+      - '127.0.0.1::2358'
+    depends_on:
+      judge-postgres:
+        condition: service_healthy
+      judge-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'ruby', '-rnet/http', '-e', 'exit(Net::HTTP.get_response(URI("http://127.0.0.1:2358/about")).code == "200" ? 0 : 1)']
+      interval: 5s
+      timeout: 4s
+      retries: 60
+
+  judge-executor:
+    <<: *judge0
+    command: ['./scripts/workers']
+    cgroup: host
+    volumes:
+      - ./qa/judge0/judge0.conf:/judge0.conf:ro
+      - ./qa/judge0/bughunt-isolate-job.rb:/api/app/jobs/isolate_job.rb:ro
+    depends_on:
+      judge-server:
+        condition: service_healthy
+
+  judge-postgres:
+    image: postgres:16.2
+    env_file: ./qa/judge0/judge0.conf
+    networks: [judge]
+    volumes:
+      - judge-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U judge0 -d judge0']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  judge-redis:
+    image: redis:7.2.4
+    env_file: ./qa/judge0/judge0.conf
+    command: ['sh', '-c', 'exec docker-entrypoint.sh --appendonly no --requirepass "$$REDIS_PASSWORD"']
+    networks: [judge]
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    environment:
+      JUDGE0_URL: http://judge-server:2358
+      JUDGE0_AUTH_TOKEN: ''
+    networks: [default, judge]
+    depends_on:
+      judge-executor:
+        condition: service_started
+    healthcheck:
+      test: ['CMD', 'node', 'check-worker-ready.js']
+      interval: 5s
+      timeout: 4s
+      retries: 60
+
+networks:
+  judge:
+
+volumes:
+  judge-data:

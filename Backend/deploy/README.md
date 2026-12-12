@@ -94,7 +94,7 @@ The setup command initializes an empty competition database once. The health end
 
 ### Judge0 recovery commands
 
-The worker runs known-good submissions at startup in all three languages. If Judge0 reports an infrastructure failure, it pauses dequeueing and probes the affected compiler or interpreter before resuming. A status request can retry using its existing Judge0 token, which avoids another compilation during a brief API interruption.
+The worker runs known-good submissions at startup in all three languages. If Judge0 reports an infrastructure failure, it pauses dequeueing and probes the affected compiler or interpreter before resuming. A status request can retry using its existing Judge0 token, which avoids another compilation during a brief API interruption. For the bundled Windows QA runner, follow the [root README](../../README.md#start-a-fresh-rehearsal) and use the launcher’s printed logs command.
 
 On the local Windows machine, run the following from PowerShell to inspect Judge0. Use the event server's Judge0 Compose project and configuration for the event deployment.
 

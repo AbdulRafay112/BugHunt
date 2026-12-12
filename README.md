@@ -2,7 +2,7 @@
 
 Bug Hunt is a two-round coding competition. Teams sign in with an organizer-issued access code, choose C++17, Java, or Python, and wait for the organizer to start. Teams solve programming repairs to transmit a rescue signal in Round 1, then unlock spaceship repairs in order in Round 2. Organizers control the contest from `/admin`, and `/projector` shows the live standings.
 
-Use `backend/qa-team-login` for team and organizer rehearsal. Each fresh QA database has 30 dummy teams and two challenges, **Thruster Sum** in Round 1 and **Correct the Heading** in Round 2. The quick-start stack covers the web app, API, and PostgreSQL. Full verdict and performance testing requires the worker and a reachable Judge0 instance. Follow the [deployment and recovery runbook](Backend/deploy/README.md) for that setup.
+Use `backend/qa-team-login` for team and organizer rehearsal. The default QA fixture has 30 dummy teams and two challenges, **Thruster Sum** in Round 1 and **Correct the Heading** in Round 2. The launcher can start the app, PostgreSQL, and a local Judge0 together. The event server has a separate [deployment and recovery runbook](Backend/deploy/README.md).
 
 ## How it works
 
@@ -35,10 +35,12 @@ The API saves a submission and returns a receipt. The worker takes the saved job
 3. From the repo root, run this command.
 
    ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\qa\start-rehearsal.ps1
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\qa\start-rehearsal.ps1 -WithLocalJudge
    ```
 
-4. Open the **Team site** and **Admin** URLs printed by the command. The first build can take several minutes. Use the same origin and port for all requests in that rehearsal. Open `/api/health` on that origin and expect `{"ok":true}`.
+4. Wait for **Judge0 ready for Python, C++17 and Java**, then open the **Team site** and **Admin** URLs. The first run pulls and builds Docker images and can take several minutes. The launcher waits until Judge0 runs actual test programs in all three languages. Omit `-WithLocalJudge` for a UI-only rehearsal.
+
+The bundled runner uses a pinned community image on Windows x64 with Docker Desktop Linux containers and cgroup v2. The Compose file includes its databases, cgroup configuration, and rollover fix. If setup fails, run the **View rehearsal logs** command printed by the launcher and check the first error. For a Docker engine connection error, open Docker Desktop and wait until `docker info` succeeds. For an `isolate` error, include the `judge-executor` logs when reporting it.
 
 Each run creates its own database, project name, and free localhost port. The script also creates the organizer account and prints a `docker compose ... stop` command for that run. Stopping or restarting its containers keeps the database. Run the script again for a clean contest. Each local preview port has its own organizer session. Older preview builds can be opened in a separate browser profile if their sessions conflict.
 
@@ -47,11 +49,10 @@ Each run creates its own database, project name, and free localhost port. The sc
 Get the organizer's full-bank QA ZIP through your private team channel and extract it outside the repository. The package uses the same dummy team accounts listed below. Give Claude Code access to the extracted directory when it needs to validate the whole bank. Run this from the repo root and replace the example path with your extracted `contest.json` path.
 
 ```powershell
-$env:JUDGE0_URL = 'http://host.docker.internal:2358'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\qa\start-rehearsal.ps1 -ContestFile 'C:\Private\BugHunt-Full-Bank-QA\contest.json' -WithJudge
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\qa\start-rehearsal.ps1 -ContestFile 'C:\Private\BugHunt-Full-Bank-QA\contest.json' -WithLocalJudge
 ```
 
-The Judge0 address must be reachable from inside Docker. The example works when Judge0 is published on port 2358 of the Docker Desktop host. If your instance requires authentication, set `JUDGE0_AUTH_TOKEN` locally. Omit `-WithJudge` for a question and admin rehearsal without verdicts. When it is enabled, use `docker compose -p <project-name> -f compose.qa.yml --profile judge exec worker node check-judge.js` to verify live judging. The launcher creates a fresh database with 20 Round 1 and 10 Round 2 questions. Start the rounds from `/admin`.
+The launcher creates a fresh database with 20 Round 1 and 10 Round 2 questions. Start the rounds from `/admin`. To use an existing Judge0, set `JUDGE0_URL` to its container-reachable address, optionally set `JUDGE0_AUTH_TOKEN`, and pass `-WithJudge`.
 
 On a shell without PowerShell, set `QA_CONTEST_FILE` to the absolute fixture path, then add `--profile judge` to the fixed-port Compose commands below for live judging. Use a fresh Compose project name so it gets a fresh database.
 
