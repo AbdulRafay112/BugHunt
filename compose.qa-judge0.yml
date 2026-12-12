@@ -10,6 +10,11 @@ services:
       start_period: 120s
       timeout: 5s
 
+  web:
+    healthcheck:
+      start_period: 120s
+      timeout: 10s
+
   judge-server:
     <<: *judge0
     volumes:
