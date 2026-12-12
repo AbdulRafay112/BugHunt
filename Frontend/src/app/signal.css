@@ -1087,11 +1087,6 @@
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 18px;
-  padding: clamp(22px, 5vw, 50px);
-  border: 1px solid var(--signal-edge);
-  border-radius: 20px;
-  background: radial-gradient(ellipse at 75% 0, #28456a, transparent 67%), linear-gradient(135deg, #14233a, #0b1526);
-  box-shadow: inset 0 1px 0 #9dd6ff40, 0 22px 50px #03091670;
 }
 .signal-standings-header h1 {
   margin: 0;
@@ -1171,10 +1166,6 @@
   .signal-standings-table th[scope='row'] { max-width: 15ch; }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .signal-standings-header { animation: signal-standings-glow 900ms ease-out both; }
-  @keyframes signal-standings-glow { from { box-shadow: inset 0 1px 0 #9dd6ff90, 0 0 32px #82c2fe36; } }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .signal-notice::after, .signal-notice-icon { animation: none; }

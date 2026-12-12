@@ -3,13 +3,12 @@
 import { motion } from 'framer-motion';
 
 export default function SignalTransmission({
-  channel, title, accent, copy, readout, signalKey = 0, children,
+  channel, title, accent, copy, readout, signalKey = 0,
 }) {
   return (
     <div className="signal-transmission">
       <div className="signal-art" aria-hidden="true">
         <div className="signal-art-backdrop" />
-        {children}
         <span key={signalKey} className="signal-comet" />
       </div>
       <motion.div
@@ -21,12 +20,12 @@ export default function SignalTransmission({
       >
         <p className="signal-eyebrow">{channel}</p>
         <h1>{title}<br /><em>{accent}</em></h1>
-        <p>{copy}</p>
+        <p className="signal-story-copy">{copy}</p>
       </motion.div>
-      <div className="signal-readout" aria-hidden="true">
+      {readout && <div className="signal-readout" aria-hidden="true">
         <span key={signalKey} className="signal-bars"><i /><i /><i /><i /><i /></span>
         {readout}
-      </div>
+      </div>}
     </div>
   );
 }

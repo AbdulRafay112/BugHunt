@@ -22,10 +22,7 @@ export default function LeaderboardScreen({ rows, teamId, teamName, round, remai
       transition={{ duration: 0.3, ease: 'easeOut' }}
     >
       <header className="signal-standings-header">
-        <div>
-          <p className="signal-eyebrow">Bug Hunt leaderboard</p>
-          <h1 id="standings-title">Standings</h1>
-        </div>
+        <h1 id="standings-title">Standings</h1>
         {clockLabel && (
           <div className="signal-standings-clock">
             <span>{clockLabel}</span>

@@ -1,0 +1,309 @@
+:is([data-zero-screen="s-login"], [data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"], .organizer-sign-in, .esports-admin, .signal-projector).signal-app {
+  --signal-ink: #050f1e;
+  --signal-surface: #0a1c30;
+  --signal-lift: #123148;
+  --signal-edge: #315976;
+  --signal-text: #f4f7ff;
+  --signal-muted: #b8cce2;
+  --signal-accent: #32edff;
+  --signal-hue: 0deg;
+  --signal-title: 'Orbitron', sans-serif;
+  --signal-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --zero-gold: #ffb219;
+  --accent: var(--zero-gold);
+  --accent-2: var(--signal-accent);
+  --sans: 'Space Grotesk', sans-serif;
+  --mono: var(--signal-mono);
+  color: var(--signal-text);
+}
+:is([data-zero-screen="s-login"], [data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"], .signal-projector).signal-app {
+  background:
+    radial-gradient(1px 1px at 13px 33px, #a8d8ff 90%, transparent) 0 0 / 173px 137px,
+    radial-gradient(1px 1px at 45px 80px, #4c9fc9 90%, transparent) 0 0 / 223px 193px,
+    radial-gradient(ellipse at 62% 106%, #163954 0%, transparent 57%), #050f1e;
+}
+[data-zero-screen="s-login"] { border-top: 12px solid transparent; border-image: repeating-linear-gradient(135deg, #ffb219 0 19px, #050f1e 19px 39px) 1; }
+:is([data-zero-screen="s-login"], [data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) .signal-page {
+  width: min(96%, 1320px);
+  max-width: none;
+}
+.zero-login-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 0 12px;
+  border-bottom: 1px solid var(--signal-edge);
+  font: 700 clamp(.65rem, 1.3vw, 1rem) var(--signal-title);
+  text-transform: uppercase;
+  letter-spacing: .16em;
+}
+.zero-login-header span:last-child { color: var(--zero-gold); text-align: right; }
+:is([data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) .signal-header { border-color: var(--signal-edge); }
+:is([data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) :is(.signal-brand, .signal-nav button, .signal-sign-out) {
+  font-family: var(--signal-title);
+  text-transform: uppercase;
+}
+:is([data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) :is(.signal-nav button, .signal-sign-out, .signal-bell-btn) {
+  border: 1px solid var(--signal-edge);
+  border-radius: 6px;
+}
+:is([data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) :is(.signal-nav button[aria-current], .signal-sign-out) {
+  color: var(--zero-gold);
+  border-color: var(--zero-gold);
+}
+:is([data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) .signal-nav-marker { background: #ffb21913; }
+
+[data-zero-screen] .signal-check-in {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(16px, 3vw, 42px);
+  padding: clamp(22px, 3vw, 44px) 0;
+  min-height: 0;
+}
+[data-zero-screen] .signal-transmission { min-height: clamp(340px, 38vw, 500px); padding-inline: clamp(0px, 2vw, 26px); }
+[data-zero-screen] .signal-art { inset: 0 -8% 0 -4%; mask-image: radial-gradient(ellipse at 65% 50%, #000 25%, transparent 76%); }
+[data-zero-screen] .signal-art-backdrop { opacity: .85; filter: hue-rotate(35deg) saturate(1.2); animation: none; }
+[data-zero-screen="s-login"] .signal-transmission { isolation: auto; }
+[data-zero-screen="s-login"] .signal-art { display: none; }
+:is([data-zero-screen="s-login"], [data-zero-screen="s-arena"]) .signal-page::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: auto 0 0;
+  height: clamp(110px, 24vh, 250px);
+  pointer-events: none;
+  background: radial-gradient(ellipse 64% 115% at 71% 118%, #07192b 76%, #154368 85%, #4abaff 89%, #1d6ca088 91%, transparent 97%);
+}
+[data-zero-screen] .signal-story h1 {
+  color: #f4f7ff;
+  font-size: clamp(2rem, 4.7vw, 5.2rem);
+  line-height: .98;
+  letter-spacing: .01em;
+  text-transform: uppercase;
+}
+[data-zero-screen="s-login"] .signal-story h1 { max-width: 6ch; font-size: clamp(3.6rem, 6.2vw, 6.4rem); }
+[data-zero-screen] .signal-story h1 em { color: var(--zero-gold); }
+[data-zero-screen="s-login"] .signal-story h1 em {
+  display: block;
+  width: max-content;
+  margin-top: 12px;
+  font-size: clamp(.95rem, 2.5vw, 2.9rem);
+}
+[data-zero-screen] .signal-story-copy {
+  max-width: 42ch;
+  margin: 23px 0 0;
+  padding-left: 16px;
+  border-left: 3px solid var(--signal-accent);
+  color: var(--signal-muted);
+  font: clamp(.85rem, 1.4vw, 1.2rem)/1.55 var(--signal-mono);
+}
+[data-zero-screen] .signal-eyebrow { font-size: clamp(.7rem, 1.15vw, 1rem); }
+[data-zero-screen] .signal-readout { bottom: 0; }
+[data-zero-screen] .signal-console, #s-arena .zero-arena-grid > .card, #s-arena .zero-arena-sidebar > .card {
+  --cut: 16px;
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+[data-zero-screen] .signal-console::before, .zero-arena-workspace::before, .zero-arena-sidebar > .card::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  height: auto;
+  background: linear-gradient(145deg, var(--signal-edge), var(--signal-accent));
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+}
+[data-zero-screen] .signal-console::after, .zero-arena-workspace::after, .zero-arena-sidebar > .card::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 1px;
+  background: linear-gradient(155deg, #0d2740, #061222 54%, #081b2e);
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+}
+[data-zero-screen] .signal-console { padding: clamp(20px, 2.7vw, 36px); }
+[data-zero-screen] .signal-console h2 {
+  font-size: clamp(1.4rem, 2.4vw, 2.5rem);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+[data-zero-screen] .signal-support, [data-zero-screen] .signal-field {
+  font-family: var(--signal-mono);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+[data-zero-screen="s-login"] .signal-console h2 { text-align: center; }
+[data-zero-screen="s-login"] .signal-support { text-align: center; margin-bottom: clamp(18px, 3vw, 42px); }
+[data-zero-screen="s-login"] .signal-field { margin-bottom: 22px; }
+[data-zero-screen] .signal-field input { min-height: 52px; background: #0b2134; }
+[data-check-in-step="0"] input[name="accessCode"]::-ms-reveal { display: none; }
+[data-zero-screen] .signal-option { min-height: 58px; }
+[data-zero-screen] .signal-option strong { font-family: var(--signal-title); text-transform: uppercase; }
+[data-zero-screen] .signal-option input { accent-color: var(--zero-gold); }
+[data-zero-screen] .signal-option:has(input:checked) { border-color: var(--zero-gold); }
+:is([data-zero-screen], .organizer-sign-in) .signal-primary, #s-arena .submit-btn {
+  justify-content: center;
+  gap: 14px;
+  min-height: 50px;
+  border-radius: 0;
+  background: var(--zero-gold);
+  color: #070e19;
+  font: 900 clamp(.78rem, 1.35vw, 1.15rem) var(--signal-title);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
+}
+:is([data-zero-screen], .organizer-sign-in) .signal-primary:disabled, #s-arena .submit-btn:disabled {
+  background: #a47d31;
+  color: #07111e;
+}
+:is([data-zero-screen], .organizer-sign-in) .signal-primary:focus-visible, #s-arena .submit-btn:focus-visible { outline-offset: -5px; }
+
+#s-arena .zero-arena-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 1.5vw, 20px);
+  align-items: stretch;
+}
+#s-arena { font-size: .9rem; }
+#s-arena .zero-arena-workspace, #s-arena .zero-arena-sidebar > .card { padding: clamp(12px, 1.45vw, 20px); }
+#s-arena .zero-arena-workspace { display: flex; flex-direction: column; }
+#s-arena .zero-arena-workspace #editorCard { flex: 1; padding: clamp(12px, 1.3vw, 18px); background: #102339b3; box-shadow: none; border-color: var(--signal-edge); }
+.zero-arena-clock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+#s-arena .zero-arena-clock .label { flex: 1 1 10rem; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.zero-arena-time { display: flex; align-items: baseline; gap: 8px; margin-inline-start: auto; }
+#s-arena .mascot { display: flex; }
+#s-arena .bubble { background: #132d47; border-color: #577895; font-size: .85rem; }
+#s-arena #qTitle { font-size: clamp(1.05rem, 1.5vw, 1.3rem); }
+#s-arena :is(.prompt, .signal-arena-rule) { font-size: .84rem; }
+#s-arena .mission .qnav { font: 600 .78rem var(--signal-mono); }
+#s-arena .mission .qnav button { font: inherit; }
+#s-arena .mission .qnav button:hover:not(:disabled) { border-color: var(--signal-accent); }
+#s-arena :is(.courier-editor .code-editor, .courier-code-paint) {
+  height: clamp(136px, 22vh, 215px);
+  min-height: 0;
+  font-size: .86rem;
+}
+#s-arena .submit-btn { font-size: clamp(.75rem, 1.15vw, 1rem); }
+#s-arena :is(.label, .stat .k) { color: var(--signal-accent); letter-spacing: .06em; }
+#s-arena .timer { font: 900 clamp(1.25rem, 2.25vw, 2rem)/1.17 var(--signal-title); font-variant-numeric: tabular-nums; }
+#s-arena .timer.low { color: var(--zero-gold); }
+#s-arena .signal-arena-rule { margin: 0 0 10px; }
+#s-arena .signal-arena-rule::before { color: var(--zero-gold); }
+#s-arena .actions .action-right { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
+.zero-arena-sidebar { min-width: 0; display: grid; grid-template-rows: auto 1fr; gap: clamp(12px, 1.5vw, 20px); }
+.zero-question-bank:not([open]) { align-self: start; }
+.zero-telemetry-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 14px; }
+.zero-telemetry h2 {
+  margin: 6px 0 0;
+  font: 900 clamp(1rem, 1.7vw, 1.8rem)/1.25 var(--signal-title);
+  text-transform: uppercase;
+}
+.zero-progress {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: clamp(55px, 6vw, 104px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(var(--signal-accent) var(--progress), #2e5879 0);
+  font: 900 clamp(.8rem, 1.5vw, 1.3rem) var(--signal-title);
+}
+.zero-progress span { display: grid; place-items: center; width: 82%; aspect-ratio: 1; border-radius: 50%; background: #071526; }
+#s-arena .zero-telemetry .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#s-arena .zero-telemetry .stat { min-width: 0; background: #0a1e30; }
+.zero-question-bank summary { cursor: pointer; font: 700 clamp(.8rem, 1.1vw, 1rem)/1.5 var(--signal-title); text-transform: uppercase; }
+.zero-question-bank summary::marker { color: var(--zero-gold); }
+.zero-question-bank[open] summary { border-bottom: 1px solid var(--signal-edge); padding-bottom: 12px; }
+.zero-question-group h3 {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin: 16px 0 8px;
+  font: 600 .8rem var(--signal-mono);
+  text-transform: uppercase;
+}
+.zero-question-group h3 span { color: var(--signal-accent); }
+.zero-question-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.zero-question-list button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 5px;
+  padding: 6px 3px;
+  min-height: 38px;
+  background: #0b2134;
+  color: var(--signal-text);
+  border: 1px solid var(--signal-edge);
+  border-radius: 6px;
+  font: .75rem var(--signal-mono);
+  cursor: pointer;
+}
+.zero-question-list small { color: var(--signal-muted); font-size: .68rem; text-transform: capitalize; }
+.zero-question-list button[aria-current], .zero-question-list button:hover:not(:disabled) { border-color: var(--zero-gold); color: var(--zero-gold); }
+.zero-question-list button:disabled { opacity: .55; cursor: default; }
+
+.signal-standings-header h1 {
+  font: 900 clamp(1.75rem, 4.25vw, 3.8rem)/1.15 var(--signal-title);
+  letter-spacing: .035em;
+  text-transform: uppercase;
+}
+.signal-standings-clock strong { font-family: var(--signal-title); }
+.signal-standings-clock strong.low { color: var(--zero-gold); }
+.signal-standings-team, .signal-standings-scroll {
+  border-color: var(--signal-edge);
+  border-radius: 8px;
+  background: var(--signal-surface);
+}
+.signal-standings-team strong { font-family: var(--signal-title); }
+.signal-standings-table thead th { color: var(--signal-accent); background: var(--signal-lift); text-transform: uppercase; }
+.signal-standings-table tbody tr:nth-child(even) { background: #0b2235; }
+.signal-standings-table tbody tr:hover { background: var(--signal-lift); }
+.signal-standings-table tbody tr[data-own-team] { background: #13364a; }
+.signal-standings-table tbody .score-total { color: var(--zero-gold); }
+.signal-standings-rank, .signal-standings-you { border-color: var(--signal-edge); background: var(--signal-lift); }
+.signal-standings-rank[data-leading] { border-color: var(--zero-gold); background: var(--zero-gold); }
+
+.signal-app.esports-admin {
+  --hud-surface: #0a1c30;
+  --hud-edge-bright: #51a4c4;
+  --hud-violet: #8acaff;
+  --hud-amber: #ffb219;
+  --hud-cyan: #32edff;
+  --hud-display: 'Orbitron', sans-serif;
+  background: #050f1e;
+}
+.organizer-sign-in .signal-console h2 { font-family: var(--signal-title); }
+@media (max-width: 800px) {
+  [data-zero-screen] .signal-check-in, #s-arena .zero-arena-grid { grid-template-columns: minmax(0, 1fr); }
+  [data-zero-screen] .signal-transmission { min-height: 275px; padding-bottom: 25px; }
+  [data-zero-screen="s-login"] .signal-transmission { min-height: auto; }
+}
+
+:is([data-zero-screen="s-login"], [data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) .signal-page {
+  margin-inline: auto;
+  padding-inline: clamp(8px, 1.8vw, 28px);
+}
+:is([data-zero-screen="s-login"], [data-zero-screen="s-waiting"], [data-zero-screen="s-arena"], [data-zero-screen="s-board"]) .signal-page main { max-width: none; }
+[data-zero-screen] .signal-art-backdrop { filter: hue-rotate(125deg) saturate(1.2); }
+[data-zero-screen="s-waiting"] .signal-art::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 34% 1% 30% 5%;
+  border: 1px solid #ffb2198c;
+  border-radius: 50%;
+  transform: rotate(-19deg);
+}
+

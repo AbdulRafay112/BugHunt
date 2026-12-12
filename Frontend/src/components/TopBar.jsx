@@ -50,6 +50,10 @@ export default function TopBar({
     };
   }, [bellOpen]);
 
+  if (!teamName && activeScreen === 's-login') {
+    return <header className="zero-login-header"><span>Progenesis 2027</span><span>Bug Hunt module</span></header>;
+  }
+
   return (
     <header className="signal-header">
       <div className="signal-brand"><span aria-hidden="true">✳</span> Bug Hunt</div>

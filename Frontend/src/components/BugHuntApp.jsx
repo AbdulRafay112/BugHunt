@@ -60,7 +60,6 @@ export default function BugHuntApp() {
   const [disqualification, setDisqualification] = useState('');
   const tabSwitchRef = useRef([]);
   const tabSwitchInFlightRef = useRef(false);
-  const [driftSkyHost, setDriftSkyHost] = useState(null);
   const [roundOneHandoff, setRoundOneHandoff] = useState(false);
   const roundOneSignals = useRef(null);
   const roundTwoRooms = useRef([]);
@@ -985,18 +984,14 @@ export default function BugHuntApp() {
   const hasUnreadAnnouncement = Boolean(
     announcementKey && announcementKey !== readAnnouncementKey
   );
-  const inDriftRescue = !roundOneHandoff && screen === 's-arena' && roundState?.roundNo === 2;
   const showMissionFinale = team?.language && screen === 's-waiting' && roundState?.roundNo === 2 && roundState.status === 'ended';
   const waitingLocked = roundState?.roundNo === 2 || ['running', 'paused', 'ended'].includes(roundState?.status);
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="signal-app" data-palette={inDriftRescue ? 'ice' : palette}
-      data-drift-rescue={inDriftRescue}>
-      {inDriftRescue
-        ? <div className="drift-rescue-sky" ref={setDriftSkyHost} aria-hidden="true" />
-        : (showMissionFinale || (screen !== 's-login' && screen !== 's-waiting')) &&
-          <SpaceBackdrop isGame starsOnly={showMissionFinale || screen === 's-arena'} />}
+    <div className="signal-app" data-palette={palette} data-zero-screen={screen}>
+      {(showMissionFinale || (screen !== 's-login' && screen !== 's-waiting')) &&
+        <SpaceBackdrop isGame starsOnly={showMissionFinale || screen === 's-arena'} />}
       <ConfettiBurst burstKey={burstKey} />
 
       <div className="signal-intro" aria-hidden="true">
@@ -1063,10 +1058,8 @@ export default function BugHuntApp() {
               <ArenaScreen
                 key="s-arena"
                 roundNo={roundState?.roundNo || 1}
-                driftSkyHost={driftSkyHost}
                 roundStatus={roundState?.status || 'running'}
                 remainingSeconds={remaining}
-                oxy={Math.max(0, 100 - Math.max(0, ROUND_SECONDS - remaining) * 0.05)}
                 points={summary.points ?? 0}
                 wrong={summary.wrongSubmissions ?? 0}
                 rooms={rooms}
