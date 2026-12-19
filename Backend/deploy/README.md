@@ -2,6 +2,8 @@
 
 Caddy serves the contest over HTTPS and forwards requests to Next.js. Next.js calls the private Express API. PostgreSQL stores teams, answers, scores and judging receipts. A Bug Hunt worker claims receipts and sends cases to Judge0. The Judge0 API, executor, database and Redis run on a separate Docker network with no published ports. The Judge0 services build from the official Linux image and suppress the startup scripts' dump of configuration to stdout. The same Bug Hunt stack can use an external private Judge0 instead.
 
+The event release starts as a candidate on `backend/qa-team-login`. Rehearse the exact commit on the actual VPS with 30 dummy teams before loading the real roster. The local compile-once update passed both 30-team scoring bursts. The last mixed verdict took 55 seconds and the last all-Java verdict took 70 seconds. The ten-second target remains open. Review the latest results in the [handoff](HANDOFF.md).
+
 ## Prepare the VPS
 
 1. Use Ubuntu 22.04 x86-64. Install Docker Engine and its Compose plugin. For the bundled Judge0 services, follow the official Judge0 CE 1.13.1 cgroup v1 setup and confirm `docker info --format '{{.CgroupVersion}}'` prints `1` after reboot. [Docker installation](https://docs.docker.com/engine/install/ubuntu/) · [Judge0 release setup](https://github.com/judge0/judge0/releases/tag/v1.13.1#deployment-procedure)
@@ -17,6 +19,8 @@ Use the SSH username shown by OVHcloud and the public IPv4 address. Replace `YOU
 ssh YOUR_SSH_USER@YOUR_VPS_IP
 ```
 
+On the fresh Ubuntu 22.04 server, install Docker Engine and the Compose plugin from Docker's Ubuntu repository. For the bundled Judge0 image, use `sudoedit /etc/default/grub` and append `systemd.unified_cgroup_hierarchy=0` inside the existing `GRUB_CMDLINE_LINUX` value. Run `sudo update-grub`, then `sudo reboot` and reconnect over SSH. Verify the cgroup version in the next block before starting the stack. [Docker installation commands](https://docs.docker.com/engine/install/ubuntu/#install-using-the-apt-repository) · [Judge0 system requirements](https://github.com/judge0/judge0/releases/tag/v1.13.1#system-requirements)
+
 After installing Docker and configuring the kernel from step 1, check the runner prerequisites and clone the release branch.
 
 ```bash
@@ -26,6 +30,7 @@ docker info --format '{{.CgroupVersion}}'
 git clone --branch backend/qa-team-login https://github.com/AbdulRafay112/BugHunt.git
 cd BugHunt
 git rev-parse HEAD
+git checkout --detach YOUR_REHEARSAL_COMMIT
 cd Backend/deploy
 umask 077
 cp -n .env.example .env
@@ -33,7 +38,7 @@ cp -n judge0.conf.example judge0.local.conf
 openssl rand -hex 32
 ```
 
-Generate four separate values with `openssl rand -hex 32`. In `.env`, fill in `SITE_ADDRESS`, `POSTGRES_PASSWORD`, `JUDGE0_AUTH_TOKEN`, and `CONTEST_FILE_PATH`. In `judge0.local.conf`, replace `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, and `AUTHN_TOKEN`. Use the same token for `AUTHN_TOKEN` and `JUDGE0_AUTH_TOKEN`. Leave the private `JUDGE0_URL` at its default for the bundled runner. The Judge0 image reads the mounted `judge0.local.conf` as UID 1000, so grant that UID read access if the file owner differs.
+Replace `YOUR_REHEARSAL_COMMIT` with the SHA selected for testing. Record it with your test results. Generate four separate values with `openssl rand -hex 32`. In `.env`, fill in `SITE_ADDRESS`, `POSTGRES_PASSWORD`, `JUDGE0_AUTH_TOKEN`, and `CONTEST_FILE_PATH`. In `judge0.local.conf`, replace `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, and `AUTHN_TOKEN`. Use the same token for `AUTHN_TOKEN` and `JUDGE0_AUTH_TOKEN`. Leave the private `JUDGE0_URL` at its default for the bundled runner. The Judge0 image reads the mounted `judge0.local.conf` as UID 1000, so grant that UID read access if the file owner differs.
 
 Upload the rehearsal `contest.json` and `reference.json` privately over SSH, outside the checkout. For example, with a private `bughunt-bank` folder created under your VPS login home, run these from your laptop after replacing the two local paths.
 
@@ -45,12 +50,12 @@ Use the absolute path of `bughunt-bank/contest.json` for `CONTEST_FILE_PATH`. Th
 
 ## Start and verify
 
-Run these commands from `Backend/deploy`. Begin with `bughunt-rehearsal` and the dummy roster. Once verified, stop the rehearsal with `"${compose[@]}" stop`, change the fixture path to the real contest file, and rerun this section with project name `bughunt-event`. Each project gets its own database volume. Keep the same project name for the duration of the real event.
+Run these commands from `Backend/deploy`. Begin with `bughunt-rehearsal` and the dummy roster. Run the setup command once for each fresh project database. If you are restarting an initialized project, start at `up -d --wait`.
 
 ```bash
 compose=(docker compose -p bughunt-rehearsal -f compose.yml -f compose.judge0.yml)
 "${compose[@]}" config --quiet
-"${compose[@]}" build
+"${compose[@]}" --profile setup build
 "${compose[@]}" run --rm setup
 "${compose[@]}" up -d --wait
 "${compose[@]}" ps
@@ -84,9 +89,16 @@ Use a rehearsal database and a private folder containing `contest.json` and `ref
 "${compose[@]}" run --rm -v /private/bank:/bank -e LOAD_BANK_DIR=/bank -e LOAD_TEAMS=30 -e LOAD_LANGUAGE=java -e LOAD_JUDGE_DEADLINE_MS=600000 worker sh -c 'TEST_DATABASE_URL="$DATABASE_URL" node benchmark.js'
 ```
 
-The bank validator saves a journal in the bank folder. Give its container user write access to a private copy of that folder. Confirm the evaluator still accepts submissions after Judge0 passes submission ID 1000. Record verdict times separately from receipt times and track CPU, RAM, disk, queue depth, and infrastructure errors. Aim for the agreed event verdict target in both bursts with no lost or duplicate receipts. If the VPS misses it, tune and rerun before opening the event.
+The bank validator saves a journal in the bank folder. Give its container user write access to a private copy of that folder. Confirm the evaluator still accepts submissions after Judge0 passes submission ID 1000. Record p50, p95, and slowest verdict times separately from receipt times, and track CPU, RAM, disk, queue depth, timeouts, and retries. Repeat with a steady flow of submissions to check for the timeouts that appeared on the laptop. Both bursts and the browser walkthrough should meet the ten-second target from Submit to visible verdict, with every receipt accounted for, accurate pass counts, and points awarded once. If the VPS misses it, tune concurrency and rerun. Bring a measured result to the organizers before approving an alternative target or changing capacity.
 
 Rehearse stopping and recovering each component with disposable submissions. Confirm that a saved receipt survives a worker crash, a stopped Judge0, and an API restart. Back up PostgreSQL off the VPS before opening the contest and verify restoration to a disposable database. Export standings and take a final backup after the event.
+
+## Switch to the real event
+
+1. Confirm the rehearsal results for the selected commit and VPS. Keep the tested checkout, images, and worker configuration for the event.
+2. On the VPS, stop the rehearsal with `"${compose[@]}" stop`. Set `CONTEST_FILE_PATH` to the approved event fixture. In the **Start and verify** commands, use `-p bughunt-event` in the `compose` array and run setup once. Each project has its own database volume. Keep `bughunt-event` as the project name for every subsequent start, backup, and recovery command.
+3. Create the real organizer login. Verify the hostname over HTTPS from a different network, sign in with one approved team, check the roster and scoreboard, and confirm Round 1 is waiting for the organizer.
+4. Take an off-host backup. At the venue, open `/admin`, confirm the worker and Judge0 are healthy, run the live judge smoke check, and check the queue before opening the round. Keep a copy of the recovery commands with the organizer.
 
 ### Back up and test a restore
 
@@ -142,6 +154,6 @@ For a persistent outage on the VPS, start with these service logs.
 
 If a service stays wedged after automatic recovery, pause the round and restart only the stalled service. Then rerun the worker smoke test and resume once the backlog moves. Preserve the PostgreSQL and Redis volumes. For Windows QA, use the launcher’s printed logs command. [Windows QA instructions](../../README.md#start-a-fresh-rehearsal)
 
-Each Judge0 test case runs in a separate sandbox. The defaults allow one active Java receipt (`JUDGE_JAVA_WORKERS=1`) and one Java case per receipt at a time (`JUDGE_JAVA_CASES_IN_PARALLEL=1`). C++ and Python use up to `JUDGE_CASES_IN_PARALLEL` cases per receipt. Tune those limits alongside the Judge0 executor process count `COUNT`. Apply settings during rehearsal and rerun both bursts after each change.
+The bundled Judge0 runs one job for each new receipt. It compiles C++ or Java once, then runs every test in a fresh sandbox with only that case's input and a fresh copy of the compiled files. Python uses a fresh interpreter for each test. Every case contributes to the pass count. Each new receipt triggers new judging, even when the source is identical. A network retry with the same receipt key returns the original receipt. An external Judge0 uses the standard API and its per-case limits `JUDGE_JAVA_CASES_IN_PARALLEL` and `JUDGE_CASES_IN_PARALLEL`.
 
-Start the event-host capacity test with `JUDGE_WORKERS=6`, `JUDGE_JAVA_WORKERS=2`, and `JUDGE_JAVA_CASES_IN_PARALLEL=2` as a second configuration alongside the defaults. In the 17 December 2026 laptop rehearsal, these settings brought the last verdict in a mixed 30-team burst from 6.0 minutes to 2.8 minutes. Repeat the mixed burst, a Java-heavy burst, and a steady stream on the event host before choosing settings. Record median and slowest verdict times, receipt times, queue depth, and any internal errors.
+For the bundled runner, tune `JUDGE_WORKERS` and `JUDGE_JAVA_WORKERS` alongside the Judge0 executor process count `COUNT`. Rehearse with the full bank and compare the defaults with a configuration where the worker can use all executor slots. Compare the mixed burst, all-Java burst, and a steady stream before choosing settings. Record median and slowest verdict times, receipt times, queue depth, and any internal errors. The performance target is 10 seconds from Submit to the visible verdict for the 30-team rehearsal. Include a browser check so measurement covers the time after judging as well.

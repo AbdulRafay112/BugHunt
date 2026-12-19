@@ -111,7 +111,7 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
       res.end(JSON.stringify({ status: { id: 3 } }));
     }
   });
-  const judge = createJudge0({ url: await listen(fakeJudge, t) });
+  const judge = createJudge0({ url: await listen(fakeJudge, t), compileOnce: false });
   const api = await listen(createServer(createApp({ game: await createPostgresGame(pool) })), t);
   const request = requestFrom(api);
 

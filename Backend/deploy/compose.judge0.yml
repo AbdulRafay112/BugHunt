@@ -71,6 +71,10 @@ services:
 
   worker:
     networks: [default, judge]
+    environment:
+      JUDGE0_COMPILE_ONCE: '1'
+      JUDGE_WORKERS: ${JUDGE_WORKERS:-4}
+      JUDGE_JAVA_WORKERS: ${JUDGE_JAVA_WORKERS:-${JUDGE_WORKERS:-4}}
     depends_on:
       judge-executor:
         condition: service_started

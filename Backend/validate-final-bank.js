@@ -16,7 +16,8 @@ const judge = createJudge0({ url: JUDGE0_URL, authToken: JUDGE0_AUTH_TOKEN });
 if (!await judge.reachable()) throw new Error('Judge0 is missing a required language.');
 
 const inputHash = createHash('sha256').update(contestText).update(referenceText)
-  .update(await readFile(new URL('./judge0.js', import.meta.url))).update(JUDGE0_URL).digest('hex');
+  .update(await readFile(new URL('./judge0.js', import.meta.url))).update(JUDGE0_URL)
+  .update(process.env.JUDGE0_COMPILE_ONCE ?? '').digest('hex');
 const journal = join(directory, `judge0-${inputHash}.ndjson`);
 const saved = await readFile(journal, 'utf8').catch(error => {
   if (error.code === 'ENOENT') return '';

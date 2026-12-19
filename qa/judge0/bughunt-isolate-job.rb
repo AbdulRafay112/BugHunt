@@ -1,5 +1,6 @@
 # Based on Judge0 CE's IsolateJob, distributed under GPL-3.0 (see LICENSE).
-# Bug Hunt modifications (2026): cgroup timing compatibility and sandbox slot rollover.
+# Bug Hunt modifications: cgroup timing, sandbox slot rollover, and isolated batch judging.
+require "json"
 require "rubygems/version"
 
 class IsolateJob < ApplicationJob
@@ -25,6 +26,12 @@ class IsolateJob < ApplicationJob
   STDERR_FILE_NAME = "stderr.txt"
   METADATA_FILE_NAME = "metadata.txt"
   ADDITIONAL_FILES_ARCHIVE_FILE_NAME = "additional_files.zip"
+  BUGHUNT_BATCH_PREFIX = "BUGHUNT_CASES_V1\n".freeze
+  BUGHUNT_BATCH_MAX_BYTES = 1024 * 1024
+  BUGHUNT_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024
+  BUGHUNT_LANGUAGES = [54, 62, 71].freeze
+  BUGHUNT_CASE_STATUSES = (3..5).to_a.concat((7..12).to_a).freeze
+  BUGHUNT_JAVA_COMPILER_OPTIONS = "-J-XX:ActiveProcessorCount=1 -J-XX:+UseSerialGC -J-XX:TieredStopAtLevel=1".freeze
 
   attr_reader :submission, :cgroups,
               :box_id, :workdir, :boxdir, :tmpdir,
@@ -38,6 +45,11 @@ class IsolateJob < ApplicationJob
     @slot_lock = File.open("/api/tmp/bughunt-isolate-#{@box_id}.lock", File::RDWR | File::CREAT, 0600)
     @slot_lock.flock(File::LOCK_EX)
     submission.update(status: Status.process, started_at: DateTime.now, execution_host: ENV["HOSTNAME"])
+
+    if submission.expected_output.nil? && submission.stdin.to_s.start_with?(BUGHUNT_BATCH_PREFIX)
+      judge_bughunt_batch
+      return
+    end
 
     time = []
     memory = []
@@ -73,7 +85,72 @@ class IsolateJob < ApplicationJob
 
   private
 
-  def initialize_workdir
+  def judge_bughunt_batch
+    payload = submission.stdin.delete_prefix(BUGHUNT_BATCH_PREFIX)
+    unless BUGHUNT_LANGUAGES.include?(submission.language_id) && !submission.enable_network &&
+           !submission.additional_files? && submission.number_of_runs == 1 &&
+           payload.bytesize <= BUGHUNT_BATCH_MAX_BYTES
+      raise "Unsupported Bug Hunt batch settings"
+    end
+
+    tests = JSON.parse(payload)
+    valid_tests = tests.is_a?(Array) && (1..8).cover?(tests.size) && tests.all? { |test|
+      test.is_a?(Hash) && test['input'].is_a?(String) && test['expectedOutput'].is_a?(String)
+    }
+    raise "Invalid Bug Hunt test batch" unless valid_tests
+
+    artifacts = {}
+    if submission.language.compile_cmd.present?
+      initialize_workdir("")
+      compiler_options = submission.language_id == 62 ? BUGHUNT_JAVA_COMPILER_OPTIONS : submission.compiler_options
+      if compile(compiler_options) == :failure
+        cleanup
+        return
+      end
+      artifacts = collect_bughunt_artifacts
+      cleanup
+    end
+
+    results = tests.map do |test|
+      initialize_workdir(test.fetch('input'), seed_source: submission.language_id == 71)
+      artifacts.each do |name, (bytes, mode)|
+        path = File.join(boxdir, name)
+        File.binwrite(path, bytes)
+        File.chmod(mode, path)
+      end
+      run
+      verify(test.fetch('expectedOutput'))
+      status = submission.status_id
+      raise "Sandbox did not complete a Bug Hunt test" unless BUGHUNT_CASE_STATUSES.include?(status)
+      cleanup
+      status
+    end
+
+    # Only the trusted executor writes this result. Do not include hidden inputs or program output.
+    submission.update!(status_id: results.find { |status| status != 3 } || 3,
+                       stdout: nil, stderr: nil,
+                       message: BUGHUNT_BATCH_PREFIX + JSON.generate(results), finished_at: DateTime.now)
+  end
+
+  def collect_bughunt_artifacts
+    names = if submission.language_id == 54
+      ["a.out"]
+    else
+      Dir.children(boxdir).select { |name| name.valid_encoding? && name.end_with?(".class") }
+    end
+    bytes_left = BUGHUNT_ARTIFACT_MAX_BYTES
+    names.to_h do |name|
+      path = File.join(boxdir, name)
+      file = File.lstat(path)
+      unless file.file? && file.size <= bytes_left
+        raise "Invalid or oversized Bug Hunt compiler output"
+      end
+      bytes_left -= file.size
+      [name, [File.binread(path), submission.language_id == 54 ? 0755 : 0644]]
+    end
+  end
+
+  def initialize_workdir(input = submission.stdin, seed_source: true)
     @cgroups = (!submission.enable_per_process_and_thread_time_limit || !submission.enable_per_process_and_thread_memory_limit) ? "--cg" : ""
     @workdir = nil
     initialized_path = `isolate #{cgroups} -b #{box_id} --init`.chomp
@@ -88,18 +165,20 @@ class IsolateJob < ApplicationJob
     @metadata_file = workdir + "/" + METADATA_FILE_NAME
     @additional_files_archive_file = boxdir + "/" + ADDITIONAL_FILES_ARCHIVE_FILE_NAME
 
-    [stdin_file, stdout_file, stderr_file, metadata_file].each do |f|
-      initialize_file(f)
-    end
+    initialize_files(stdin_file, stdout_file, stderr_file, metadata_file)
 
-    File.open(source_file, "wb") { |f| f.write(submission.source_code) } unless submission.is_project
-    File.open(stdin_file, "wb") { |f| f.write(submission.stdin) }
+    if seed_source && !submission.is_project
+      File.open(source_file, "wb") { |f| f.write(submission.source_code) }
+    end
+    File.open(stdin_file, "wb") { |f| f.write(input) }
 
     extract_archive
   end
 
-  def initialize_file(file)
-    `sudo touch #{file} && sudo chown $(whoami): #{file}`
+  def initialize_files(*files)
+    unless system("sudo", "touch", *files) && system("sudo", "chown", "#{Process.uid}:#{Process.gid}", *files)
+      raise "Could not initialize sandbox files"
+    end
   end
 
   def extract_archive
@@ -132,7 +211,7 @@ class IsolateJob < ApplicationJob
     File.delete(additional_files_archive_file)
   end
 
-  def compile
+  def compile(options = submission.compiler_options)
     unless submission.is_project
       return :success unless submission.language.compile_cmd
     end
@@ -155,12 +234,12 @@ class IsolateJob < ApplicationJob
       end
     else
       # gsub can be skipped if compile script is used, but is kept for additional security.
-      compiler_options = submission.compiler_options.to_s.strip.encode("UTF-8", invalid: :replace).gsub(/[$&;<>|`]/, "")
+      compiler_options = options.to_s.strip.encode("UTF-8", invalid: :replace).gsub(/[$&;<>|`]/, "")
       File.open(compile_script, "w") { |f| f.write("#{submission.language.compile_cmd % compiler_options}") }
     end
 
     compile_output_file = workdir + "/" + "compile_output.txt"
-    initialize_file(compile_output_file)
+    initialize_files(compile_output_file)
 
     command = "isolate #{cgroups} \
     -s \
@@ -275,7 +354,7 @@ class IsolateJob < ApplicationJob
     `sudo rm #{run_script}` unless submission.is_project
   end
 
-  def verify
+  def verify(expected_output = submission.expected_output)
     submission.finished_at = DateTime.now
 
     metadata = get_metadata
@@ -294,7 +373,8 @@ class IsolateJob < ApplicationJob
     submission.exit_code = metadata[:exitcode].try(:to_i) || 0
     submission.exit_signal = metadata[:exitsig].try(:to_i)
     submission.message = metadata[:message]
-    submission.status = determine_status(metadata[:status], submission.exit_signal)
+    # The model memoizes decoded stdout, so use the bytes from this run directly.
+    submission.status = determine_status(metadata[:status], submission.exit_signal, expected_output, program_stdout)
 
     # After adding support for compiler_options and command_line_arguments
     # status "Exec Format Error" will no longer occur because compile and run
@@ -324,11 +404,12 @@ class IsolateJob < ApplicationJob
     end
     `isolate #{cgroups} -b #{box_id} --cleanup`
     raise "Cleanup of sandbox #{box_id} failed." if raise_exception && Dir.exists?(workdir)
+    @workdir = nil
   end
 
   def reset_metadata_file
     `sudo rm -rf #{metadata_file}`
-    initialize_file(metadata_file)
+    initialize_files(metadata_file)
   end
 
   def fix_permissions
@@ -371,7 +452,7 @@ class IsolateJob < ApplicationJob
     return metadata
   end
 
-  def determine_status(status, exit_signal)
+  def determine_status(status, exit_signal, expected_output, actual_output)
     if status == "TO"
       return Status.tle
     elsif status == "SG"
@@ -380,7 +461,7 @@ class IsolateJob < ApplicationJob
       return Status.nzec
     elsif status == "XX"
       return Status.boxerr
-    elsif submission.expected_output.nil? || strip(submission.expected_output) == strip(submission.stdout)
+    elsif expected_output.nil? || strip(expected_output) == strip(actual_output)
       return Status.ac
     else
       return Status.wa

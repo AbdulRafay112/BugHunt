@@ -168,6 +168,18 @@ try {
     lastVerdictMs: Math.round(Math.max(...judged)), medianJudgeMs: median(judgeTimes) }));
   console.log((JUDGE0_URL ? 'Live Judge0' : 'Simulated judge') + ' verdict p95 after burst: ' + p95(judged) + ' ms');
   console.log('Queue drained in ' + Math.round(performance.now() - judgingStarted) + ' ms. All points accounted for.');
+
+  const repeated = await request('/submissions', 'POST', { ...first.body, idempotencyKey: 'fresh-click' }, first.token, 202);
+  assert.notEqual(repeated.submissionId, retry.submissionId);
+  const repeatedJob = await queue.claim();
+  assert.equal(repeatedJob.id, repeated.submissionId);
+  const repeatedVerdict = await judge.judge(repeatedJob);
+  assert.deepEqual(repeatedVerdict, { status: 'accepted', passed: repeatedJob.content.tests.length });
+  await queue.finish(repeatedJob, repeatedVerdict);
+  const repeatedResult = await request(`/submissions/${repeated.submissionId}`, 'GET', null, first.token, 200);
+  assert.equal(repeatedResult.status, 'accepted');
+  assert.equal(repeatedResult.pointsAwarded, 0);
+  console.log('Identical source received a new receipt and a fresh verdict with no duplicate points.');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
   await pool.end();

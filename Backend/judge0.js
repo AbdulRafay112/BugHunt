@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const languageIds = { cpp: 54, python: 71, java: 62 };
 const encode = text => Buffer.from(text, 'utf8').toString('base64');
 const compilerTimeout = 'Compilation time limit exceeded.';
+const batchPrefix = 'BUGHUNT_CASES_V1\n';
 export const MAX_JUDGE_DURATION_MS = 120000;
 const TESTS_PER_BATCH = 2;
 const probePrograms = {
@@ -14,7 +15,7 @@ const probePrograms = {
 export class JudgeInfrastructureError extends Error {}
 
 export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token',
-  javaBatchSize = 1, batchSize = TESTS_PER_BATCH }) {
+  javaBatchSize = 1, batchSize = TESTS_PER_BATCH, compileOnce = process.env.JUDGE0_COMPILE_ONCE === '1' }) {
   const base = new URL(url);
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
     throw new Error('JUDGE0_URL must be an HTTP(S) base URL.');
@@ -54,14 +55,14 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token',
       id => languages.some(language => language.id === id));
   }
 
-  async function runTest(job, test, signal) {
+  async function runSubmission(job, input, expectedOutput, signal, multiCase) {
     const { token } = await request('/submissions?base64_encoded=true&wait=false', {
       signal,
       body: {
         language_id: languageIds[job.language],
         source_code: encode(job.code),
-        stdin: encode(test.input),
-        expected_output: encode(test.expectedOutput),
+        stdin: encode(input),
+        ...(expectedOutput !== undefined && { expected_output: encode(expectedOutput) }),
         ...(job.language === 'cpp' && { compiler_options: '-std=c++17' }),
         enable_network: false,
         cpu_time_limit: job.language === 'java' ? 5 : 2,
@@ -70,31 +71,56 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token',
       },
     });
     if (typeof token !== 'string' || !token) throw new JudgeInfrastructureError('Judge0 did not return a token.');
+    const path = '/submissions/' + encodeURIComponent(token);
+    const fields = multiCase ? '?base64_encoded=true&fields=status,message' : '?fields=status';
     while (true) {
-      const result = await request('/submissions/' + encodeURIComponent(token) + '?fields=status', { signal });
+      const result = await request(path + fields, { signal });
       const id = result.status?.id;
-      if (id === 3) return 'accepted';
-      if (id === 4) return 'wrong_answer';
-      if (id === 5) return 'time_limit';
       if (id === 6) {
         const { compile_output: output } = await request(
-          '/submissions/' + encodeURIComponent(token) + '?base64_encoded=true&fields=compile_output', { signal });
+          path + '?base64_encoded=true&fields=compile_output', { signal });
         if (typeof output === 'string' && Buffer.from(output, 'base64').toString('utf8').trim() === compilerTimeout) {
           throw new JudgeInfrastructureError('Judge0 compiler timed out.');
         }
-        return 'compile_error';
+        return result;
       }
-      if (id >= 7 && id <= 12) return 'runtime_error';
+      if (caseVerdict(id)) return result;
       if (id !== 1 && id !== 2) throw new JudgeInfrastructureError(`Judge0 returned status ${id ?? 'unknown'}.`);
       await sleep(350 + Math.random() * 150, undefined, { signal });
     }
   }
 
+  async function runTest(job, test, signal) {
+    const result = await runSubmission(job, test.input, test.expectedOutput, signal, false);
+    return result.status.id === 6 ? 'compile_error' : caseVerdict(result.status.id);
+  }
+
+  async function runAllTests(job, tests, signal) {
+    const result = await runSubmission(job, batchPrefix + JSON.stringify(tests), undefined, signal, true);
+    if (result.status.id === 6) return { status: 'compile_error', passed: 0 };
+
+    const message = typeof result.message === 'string' ? Buffer.from(result.message, 'base64').toString('utf8') : '';
+    let codes;
+    try {
+      if (message.startsWith(batchPrefix)) codes = JSON.parse(message.slice(batchPrefix.length));
+    } catch {
+      throw new JudgeInfrastructureError('Judge0 returned malformed test results.');
+    }
+    if (!Array.isArray(codes) || codes.length !== tests.length || !codes.every(caseVerdict) ||
+        (codes.find(code => code !== 3) ?? 3) !== result.status.id) {
+      throw new JudgeInfrastructureError('Judge0 did not return a complete set of test results.');
+    }
+    return { status: caseVerdict(result.status.id), passed: codes.filter(code => code === 3).length };
+  }
+
   return {
     reachable,
     async probe(language = 'python') {
-      return (await runTest({ language, code: probePrograms[language] },
-        { input: '', expectedOutput: '42' }, AbortSignal.timeout(35000))) === 'accepted';
+      const job = { language, code: probePrograms[language] };
+      const test = { input: '', expectedOutput: '42' };
+      const signal = AbortSignal.timeout(35000);
+      if (compileOnce) return (await runAllTests(job, [test], signal)).status === 'accepted';
+      return (await runTest(job, test, signal)) === 'accepted';
     },
     async judge(job, leaseSignal) {
       const controller = new AbortController();
@@ -104,7 +130,8 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token',
       let passed = 0;
       try {
         const { tests } = job.content;
-        // Each case remains a separate sandboxed submission. Keep parallelism bounded.
+        if (compileOnce) return await runAllTests(job, tests, signal);
+        // Unmodified Judge0 hosts use a separate submission per case.
         const parallelism = job.language === 'java' ? javaBatchSize : batchSize;
         // A failed compile applies to every case, so use the first case to catch it once.
         let offset = 0;
@@ -130,4 +157,12 @@ export function createJudge0({ url, authToken, authHeader = 'X-Auth-Token',
       }
     },
   };
+}
+
+function caseVerdict(id) {
+  if (id === 3) return 'accepted';
+  if (id === 4) return 'wrong_answer';
+  if (id === 5) return 'time_limit';
+  if (Number.isInteger(id) && id >= 7 && id <= 12) return 'runtime_error';
+  return null;
 }
