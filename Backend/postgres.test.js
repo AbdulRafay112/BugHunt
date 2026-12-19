@@ -21,11 +21,34 @@ test('the queue limits concurrent Java jobs and still claims another language', 
     VALUES (1,12,'java','example','java-a',2), (1,12,'java','example','java-b',2),
            (1,12,'python','example','python-a',2)`);
   const queue = createJudgingQueue(pool, { javaWorkers: 1 });
+  assert.equal(await queue.claim(['cpp']), undefined);
   const jobs = await Promise.all([queue.claim(), queue.claim()]);
   assert.deepEqual(jobs.map(job => job.language).sort(), ['java', 'python']);
   assert.equal(await queue.claim(), undefined);
   await queue.finish(jobs.find(job => job.language === 'java'), { status: 'wrong_answer', passed: 0 });
   assert.equal((await queue.claim()).language, 'java');
+});
+
+test('an expired worker lease is reclaimed, while a stale worker cannot award points', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{ points: 10 }]);
+  await pool.query(`INSERT INTO bughunt_submission (team_id, challenge_id, language, code, retry_key, total_tests)
+    VALUES (1,12,'python','print(42)','recover-lease',1)`);
+  const queue = createJudgingQueue(pool, { leaseSeconds: 30 });
+  const original = await queue.claim();
+  assert.equal(await queue.renew(original), true);
+  assert.equal(await queue.claim(), undefined);
+  await pool.query("UPDATE bughunt_submission SET lease_until = now() - interval '1 second' WHERE id = $1", [original.id]);
+  assert.equal(await queue.renew(original), false);
+  const recovered = await queue.claim();
+  assert.equal(recovered.id, original.id);
+  assert.notEqual(recovered.lease, original.lease);
+  await queue.finish(original, { status: 'accepted', passed: 1 });
+  assert.equal((await pool.query('SELECT 1 FROM bughunt_solve')).rowCount, 0);
+  await queue.finish(recovered, { status: 'accepted', passed: 1 });
+  const { rows: [result] } = await pool.query('SELECT status, points_awarded FROM bughunt_submission WHERE id = $1', [original.id]);
+  assert.deepEqual(result, { status: 'accepted', points_awarded: 10 });
+  assert.equal((await pool.query('SELECT 1 FROM bughunt_solve')).rowCount, 1);
 });
 
 async function listen(server, t) {
@@ -287,7 +310,7 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   const teams = (await request('/admin/teams', 'GET', null, roundAdminKey)).body;
   assert.deepEqual(teams[0], { id: first.team.id, name: 'Nova Squad', language: 'python', codeVersion: 1,
     sessionId: teams[0].sessionId, sessionExpiresAt: teams[0].sessionExpiresAt,
-    disqualifiedAt: null, disqualifiedRoundNo: null, canRestore: false });
+    disqualifiedAt: null, disqualifiedRoundNo: null, tabSwitches: 0, canRestore: false });
   assert.ok(teams[0].sessionId && teams[0].sessionExpiresAt);
   const release = await request('/admin/teams/' + first.team.id + '/release-session', 'POST',
     { sessionId: teams[0].sessionId, reason: 'Team switched devices' }, roundAdminKey);
@@ -330,6 +353,7 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   const deliveries = await Promise.all([reportSwitch(firstSwitch), reportSwitch(firstSwitch)]);
   for (const delivery of deliveries) assert.deepEqual(delivery.body, warning);
   assert.equal((await request('/me', 'GET', null, token)).body.tabSwitches, 1);
+  assert.equal((await request('/admin/teams', 'GET', null, roundAdminKey)).body[0].tabSwitches, 1);
   await request('/auth/logout', 'POST', {}, token);
   const warnedSession = await signIn(accessCode);
   assert.equal(warnedSession.body.team.tabSwitches, 1);
@@ -362,6 +386,7 @@ test('Organizer code replacement revokes only the affected team’s sessions and
   const reentry = await signIn(replacement.accessCode);
   assert.equal(reentry.status, 200);
   assert.equal(reentry.body.team.tabSwitches ?? 0, 0);
+  assert.equal((await request('/admin/teams', 'GET', null, roundAdminKey)).body[0].tabSwitches, 0);
   assert.equal(reentry.body.team.language, 'python');
   assert.equal((await request('/drafts/12/python', 'GET', null, reentry.body.token)).body.code, 'print(5)');
   assert.equal((await game.standings()).find(row => row.teamId === first.team.id).totalPoints, 10);

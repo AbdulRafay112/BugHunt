@@ -29,6 +29,9 @@ test('team login validates input and throttles repeat failures for a normalized 
   const { error } = await limited.json();
   assert.ok(error.retryAfterSeconds > 0);
   assert.equal(limited.headers.get('Retry-After'), String(error.retryAfterSeconds));
+  assert.equal((await login('Nova Squad', 'NOVA-1234')).status, 200);
+  assert.equal((await login('Nova Squad', 'wrong')).status, 429);
+  assert.equal((await login('Nova Squad', 'NOVA-1234')).status, 409);
   assert.equal((await login('Orbit Breakers', 'ORBIT-5678')).status, 200);
 });
 

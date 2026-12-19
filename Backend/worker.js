@@ -13,12 +13,14 @@ if (!Number.isInteger(javaWorkers) || javaWorkers < 1 || javaWorkers > concurren
   throw new Error('Set JUDGE_JAVA_WORKERS between 1 and JUDGE_WORKERS.');
 }
 const judge = createJudge0({ url: JUDGE0_URL, authToken: JUDGE0_AUTH_TOKEN,
-  javaBatchSize: Number(process.env.JUDGE_JAVA_CASES_IN_PARALLEL ?? 1) });
+  javaBatchSize: Number(process.env.JUDGE_JAVA_CASES_IN_PARALLEL ?? 1),
+  batchSize: Number(process.env.JUDGE_CASES_IN_PARALLEL ?? 2) });
 const pool = createPool(DATABASE_URL);
-const queue = createJudgingQueue(pool, { javaWorkers });
+const queue = createJudgingQueue(pool, { javaWorkers, leaseSeconds: 30 });
 let stopping = false;
-let judgeReachable = false;
-const pendingProbes = new Set(['python', 'cpp', 'java']);
+let apiReachable = false;
+const languages = ['python', 'cpp', 'java'];
+const pendingProbes = new Set(languages);
 let failureGeneration = 0;
 const shutdown = new AbortController();
 function stop() {
@@ -31,16 +33,17 @@ process.on('SIGINT', stop);
 async function reportHealth() {
   while (!stopping) {
     const generation = failureGeneration;
-    const apiReachable = await judge.reachable().catch(() => false);
-    if (!apiReachable) pendingProbes.add('python');
+    apiReachable = await judge.reachable().catch(() => false);
+    if (!apiReachable) for (const language of languages) pendingProbes.add(language);
     if (apiReachable) {
       for (const language of [...pendingProbes]) {
         if (stopping || generation !== failureGeneration) break;
-        if (!await judge.probe(language).catch(() => false)) break;
-        if (generation === failureGeneration) pendingProbes.delete(language);
+        if (await judge.probe(language).catch(() => false) && generation === failureGeneration) {
+          pendingProbes.delete(language);
+        }
       }
     }
-    judgeReachable = apiReachable && pendingProbes.size === 0 && generation === failureGeneration;
+    const judgeReachable = apiReachable && pendingProbes.size === 0;
     try {
       await pool.query(`INSERT INTO bughunt_worker_status VALUES (1, clock_timestamp(), $1)
         ON CONFLICT (id) DO UPDATE SET seen_at = EXCLUDED.seen_at, judge_reachable = EXCLUDED.judge_reachable`, [judgeReachable]);
@@ -53,32 +56,53 @@ async function reportHealth() {
   }
 }
 
+async function renewLease(job, controller) {
+  const { signal } = controller;
+  while (!signal.aborted) {
+    await sleep(8000, undefined, { signal }).catch(error => {
+      if (!signal.aborted) throw error;
+    });
+    if (signal.aborted) return;
+    try {
+      if (!(await queue.renew(job))) controller.abort();
+    } catch (error) {
+      console.error('Judging lease renewal failed', { receipt: job.id, error: error.code ?? error.name });
+    }
+  }
+}
+
 async function work() {
   while (!stopping) {
     try {
-      if (!judgeReachable) {
+      const ready = apiReachable ? languages.filter(language => !pendingProbes.has(language)) : [];
+      if (!ready.length) {
         await sleep(1000);
         continue;
       }
-      const job = await queue.claim();
+      const job = await queue.claim(ready);
       if (!job) {
         await sleep(350);
         continue;
       }
       let result;
+      const lease = new AbortController();
+      const renewal = renewLease(job, lease);
       try {
-        result = await judge.judge(job);
+        result = await judge.judge(job, lease.signal);
       } catch (error) {
+        if (lease.signal.aborted) continue;
         console.warn('Judge0 attempt failed', { receipt: job.id, attempt: job.attempts });
         if (error instanceof JudgeInfrastructureError || ['TimeoutError', 'TypeError'].includes(error.name)) {
           failureGeneration += 1;
           pendingProbes.add(job.language);
-          judgeReachable = false;
           await pool.query('UPDATE bughunt_worker_status SET judge_reachable = false WHERE id = 1')
             .catch(error => console.error('Could not publish Judge0 failure', error.code ?? error.name));
         }
         await queue.retry(job);
         continue;
+      } finally {
+        lease.abort();
+        await renewal;
       }
       await queue.finish(job, result);
     } catch (error) {

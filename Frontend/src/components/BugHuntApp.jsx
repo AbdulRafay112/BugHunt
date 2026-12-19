@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { ApiError, teamApi } from '@/lib/api';
+import { ApiError, submissionUnconfirmed, teamApi } from '@/lib/api';
 import { readServerClock, syncServerClock } from '@/lib/serverClock';
 import {
   LANGUAGE_MAP,
@@ -703,14 +703,16 @@ export default function BugHuntApp() {
     (tok, submissionId) => {
       if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
 
+      let failedPolls = 0;
       const step = async () => {
         try {
           const verdict = await teamApi.submission(tok, submissionId);
           if (sessionRef.current !== tok) return;
+          failedPolls = 0;
           setActiveVerdict(verdict);
 
           if (verdict.status === 'queued' || verdict.status === 'running') {
-            verdictPollTimerRef.current = setTimeout(step, 1500);
+            verdictPollTimerRef.current = setTimeout(step, 1200 + Math.random() * 600);
             return;
           }
 
@@ -727,7 +729,7 @@ export default function BugHuntApp() {
                 ? `Accepted! +${verdict.pointsAwarded} points awarded.`
                 : 'Accepted!'
             );
-            await Promise.all([fetchChallenges(tok, roundState?.roundNo), fetchSummary(tok), fetchLeaderboard(tok)]);
+            await Promise.allSettled([fetchChallenges(tok, roundState?.roundNo), fetchSummary(tok), fetchLeaderboard(tok)]);
           } else if (verdict.status === 'internal_error') {
             setNotice('Judging was temporarily unavailable. Your code is saved, and organizers can retry this receipt. No wrong-attempt penalty was applied.');
             showPopup('The judge is unavailable. Your submission is saved.');
@@ -745,7 +747,9 @@ export default function BugHuntApp() {
         } catch (err) {
           const handled = await handleTeamApiError(err, tok);
           if (!handled && sessionRef.current === tok) {
-            verdictPollTimerRef.current = setTimeout(step, 2000);
+            const delay = Math.min(8000, 1500 * 2 ** failedPolls);
+            failedPolls = Math.min(3, failedPolls + 1);
+            verdictPollTimerRef.current = setTimeout(step, delay + Math.random() * 500);
           } else {
             setSubmitting(false);
           }
@@ -948,7 +952,7 @@ export default function BugHuntApp() {
 
     setSubmitting(true);
     setNotice('');
-    setActiveVerdict({ id: 'pending', challengeId: payload.challengeId, status: 'queued' });
+    setActiveVerdict({ id: 'pending', challengeId: payload.challengeId, status: 'sending' });
 
     try {
       const receipt = await teamApi.submit(token, payload);
@@ -962,8 +966,13 @@ export default function BugHuntApp() {
       setActiveVerdict({ id: receipt.submissionId, challengeId: payload.challengeId, status: receipt.status || 'queued' });
       pollVerdict(token, receipt.submissionId);
     } catch (err) {
+      if (sessionRef.current !== token) return;
       setSubmitting(false);
       setActiveVerdict(null);
+      if (submissionUnconfirmed(err)) {
+        setNotice('Receipt unconfirmed. Submit the same code again to recover the original receipt.');
+        return;
+      }
       if (err instanceof ApiError && err.status === 429) {
         const waitSec = err.retryAfterSeconds || 8;
         setCooldownSeconds(waitSec);

@@ -1,0 +1,10 @@
+FROM judge0/judge0:1.13.1
+
+USER root
+# Judge0's cron hook needs the environment file. Keep its contents out of container logs.
+RUN set -eu; \
+    for script in /api/scripts/server /api/scripts/workers; do \
+      grep -Fxq 'export | sudo tee /api/environment' "$script"; \
+      sed -i 's|sudo tee /api/environment$|sudo tee /api/environment >/dev/null|' "$script"; \
+    done
+USER judge0

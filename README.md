@@ -4,6 +4,8 @@ Bug Hunt is a two-round coding competition. Teams sign in with an organizer-issu
 
 Use `backend/qa-team-login` for team and organizer rehearsal. The default QA fixture has 30 dummy teams and two challenges, **Thruster Sum** in Round 1 and **Correct the Heading** in Round 2. The launcher can start the app, PostgreSQL, and a local Judge0 together. The event server has a separate [deployment and recovery runbook](Backend/deploy/README.md).
 
+To take over deployment in another chat or tool, use the [deployment handoff](Backend/deploy/HANDOFF.md).
+
 ## How it works
 
 ```text

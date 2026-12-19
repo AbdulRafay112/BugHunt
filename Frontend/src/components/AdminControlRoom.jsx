@@ -1152,6 +1152,9 @@ export default function AdminControlRoom() {
                             ) : (
                               <span className="hud-pill">Offline</span>
                             )}
+                            {!t.disqualifiedAt && t.tabSwitches === 1 && (
+                              <div className="muted">1 tab-switch warning</div>
+                            )}
                           </td>
                           <td>
                             <span style={{ fontFamily: 'var(--mono)', fontWeight: 600 }}>

@@ -20,6 +20,8 @@ function coloredCode(source) {
 
 function formatVerdictStatus(status) {
   switch (status) {
+    case 'sending':
+      return 'Sending…';
     case 'queued':
       return 'Queued';
     case 'running':
@@ -73,6 +75,7 @@ export default function ArenaScreen({
   onSubmit,
 }) {
   const codeRef = useRef(null);
+  const skipNextIndent = useRef(false);
   const paintRef = useRef(null);
   const shownVerdict = useRef(null);
   const advanceRef = useRef(onSelectRoom);
@@ -153,6 +156,33 @@ export default function ArenaScreen({
     };
   }, [isRepair, acceptedRoomIndex, nextRoomIndex, activeVerdict, reduceMotion, rooms]);
 
+  function handleEditorKeyDown(event) {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape') {
+      skipNextIndent.current = true;
+      return;
+    }
+    const skipIndent = skipNextIndent.current;
+    skipNextIndent.current = false;
+    const editor = event.currentTarget;
+    const { value, selectionStart, selectionEnd } = editor;
+    let insertion;
+    if (event.key === 'Tab' && !event.shiftKey && !skipIndent) {
+      insertion = '    ';
+    } else if (event.key === 'Enter' && !event.shiftKey) {
+      const lineStart = value.slice(0, selectionStart).lastIndexOf('\n') + 1;
+      const beforeCursor = value.slice(lineStart, selectionStart);
+      const indent = beforeCursor.match(/^[\t ]*/)[0];
+      const opensPythonBlock = lang === 'python' && beforeCursor.trimEnd().endsWith(':');
+      insertion = '\n' + indent + (opensPythonBlock ? '    ' : '');
+    } else {
+      return;
+    }
+    event.preventDefault();
+    editor.setRangeText(insertion, selectionStart, selectionEnd, 'end');
+    onChangeCode(editor.value);
+  }
+
   function handleScroll() {
     if (paintRef.current && codeRef.current) {
       paintRef.current.scrollTop = codeRef.current.scrollTop;
@@ -185,7 +215,7 @@ export default function ArenaScreen({
   const verdictClass =
     activeVerdict?.status === 'accepted'
       ? 'pass'
-      : activeVerdict && !['queued', 'running'].includes(activeVerdict.status)
+      : activeVerdict && !['sending', 'queued', 'running'].includes(activeVerdict.status)
       ? 'fail'
       : '';
 
@@ -396,9 +426,12 @@ export default function ArenaScreen({
                   spellCheck={false}
                   autoCapitalize="off"
                   aria-label="Code editor"
+                  aria-description="Tab indents. Press Escape then Tab to move focus out of the editor."
                   value={codeValue}
                   disabled={!curSummary || loadingDetail}
                   onScroll={handleScroll}
+                  onKeyDown={handleEditorKeyDown}
+                  onBlur={() => { skipNextIndent.current = false; }}
                   onChange={(e) => onChangeCode(e.target.value)}
                 />
               </div>

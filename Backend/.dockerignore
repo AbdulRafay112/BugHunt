@@ -4,6 +4,8 @@
 !app.js
 !check-judge.js
 !check-worker-ready.js
+!benchmark.js
+!validate-final-bank.js
 !fixtures.js
 !http.js
 !judge0.js

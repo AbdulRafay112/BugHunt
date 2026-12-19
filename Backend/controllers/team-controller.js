@@ -5,10 +5,7 @@ const bearerToken = req => req.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[
 
 export function createTeamController(game) {
   return {
-    async login(req, res) {
-      const { teamName, accessCode } = req.teamCredentials;
-      const session = await game.login(teamName, accessCode);
-      if (!session) return error(res, 401, 'unauthorized', 'Check your team name and access code.');
+    login(res, session) {
       if (session.disqualified) {
         return error(res, 403, 'team_disqualified', 'Your team is disqualified. Contact an organizer if you need a review.');
       }

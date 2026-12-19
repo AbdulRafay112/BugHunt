@@ -18,6 +18,8 @@ export function createTeamRecovery(pool) {
       const { rows } = await pool.query(`
         SELECT ${teamColumns}, s.session_id AS "sessionId", s.expires_at AS "sessionExpiresAt",
           disqualified_at AS "disqualifiedAt", disqualified_round_id AS "disqualifiedRoundNo",
+          (SELECT count(*)::int FROM bughunt_tab_switch ts
+            WHERE ts.team_id = bughunt_team.id AND ts.cleared_at IS NULL) AS "tabSwitches",
           disqualified_at IS NOT NULL AND EXISTS (SELECT 1 FROM bughunt_tab_switch ts
             WHERE ts.team_id = bughunt_team.id AND ts.strike = 2 AND ts.cleared_at IS NULL) AS "canRestore"
         FROM bughunt_team LEFT JOIN bughunt_session s ON s.team_id = bughunt_team.id AND s.expires_at > now()

@@ -16,15 +16,18 @@ export function createApiRouter(game, adminOptions) {
   const limitTeam = rateLimit({
     windowMs: 60_000, limit: 8, standardHeaders: 'draft-8', legacyHeaders: false,
     keyGenerator: req => req.teamCredentials.teamName.toLowerCase(),
-    skipSuccessfulRequests: true,
-    requestWasSuccessful: (_req, res) => res.statusCode !== 401,
     handler: loginRateLimited,
   });
 
   router.get('/health', arena.health);
   router.get('/public/leaderboard', arena.leaderboard);
   router.get('/public/progress', arena.progress);
-  router.post('/auth/login', validateTeamCredentials, limitTeam, team.login);
+  router.post('/auth/login', validateTeamCredentials, async (req, res) => {
+    const { teamName, accessCode } = req.teamCredentials;
+    const session = await game.login(teamName, accessCode);
+    if (session) return team.login(res, session);
+    return limitTeam(req, res, () => error(res, 401, 'unauthorized', 'Check your team name and access code.'));
+  });
   router.all('/auth/login', (_req, res) => {
     res.set('Allow', 'POST');
     return error(res, 405, 'method_not_allowed', 'Use POST to sign in.');

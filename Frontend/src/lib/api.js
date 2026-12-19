@@ -60,6 +60,30 @@ export async function apiRequest(path, { method = 'GET', body, token, signal, ke
   return data;
 }
 
+export function submissionUnconfirmed(error) {
+  if (error instanceof ApiError) return error.status >= 500;
+  return error instanceof TypeError || error?.name === 'TimeoutError' || error?.name === 'AbortError';
+}
+
+async function submitCode(token, { challengeId, language, code, idempotencyKey }) {
+  const send = async () => {
+    const receipt = await apiRequest('/submissions', {
+      method: 'POST', body: { challengeId, language, code, idempotencyKey }, token,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (receipt?.submissionId == null) throw new ApiError('Submission receipt missing.', { status: 502 });
+    return receipt;
+  };
+
+  try {
+    return await send();
+  } catch (error) {
+    if (!submissionUnconfirmed(error)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return send();
+  }
+}
+
 // Team endpoints (Bug Hunt frontend integration guide)
 export const teamApi = {
   health: () => apiRequest('/health'),
@@ -92,12 +116,7 @@ export const teamApi = {
       method: 'DELETE',
       token,
     }),
-  submit: (token, { challengeId, language, code, idempotencyKey }) =>
-    apiRequest('/submissions', {
-      method: 'POST',
-      body: { challengeId, language, code, idempotencyKey },
-      token,
-    }),
+  submit: submitCode,
   submission: (token, submissionId) =>
     apiRequest(`/submissions/${submissionId}`, { token }),
   submissionsForChallenge: (token, challengeId) =>

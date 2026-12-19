@@ -1,3 +1,9 @@
+x-event-logging: &event-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16
@@ -13,6 +19,7 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
+    logging: *event-logging
 
   setup:
     profiles: ["setup"]
@@ -32,7 +39,6 @@ services:
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
-      TRUST_PROXY: "1"
       DATABASE_URL: postgres://bughunt:${POSTGRES_PASSWORD}@postgres:5432/bughunt
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       ROUND_ADMIN_KEY: ${ROUND_ADMIN_KEY:-}
@@ -46,6 +52,7 @@ services:
       retries: 6
     init: true
     restart: unless-stopped
+    logging: *event-logging
 
   worker:
     build: ..
@@ -53,22 +60,49 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://bughunt:${POSTGRES_PASSWORD}@postgres:5432/bughunt
-      JUDGE0_URL: ${JUDGE0_URL:?Set a private Judge0 URL}
+      JUDGE0_URL: ${JUDGE0_URL:-http://judge-server:2358}
       JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
       JUDGE_WORKERS: ${JUDGE_WORKERS:-2}
       JUDGE_JAVA_WORKERS: ${JUDGE_JAVA_WORKERS:-1}
       JUDGE_JAVA_CASES_IN_PARALLEL: ${JUDGE_JAVA_CASES_IN_PARALLEL:-1}
+      JUDGE_CASES_IN_PARALLEL: ${JUDGE_CASES_IN_PARALLEL:-2}
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', 'check-worker-ready.js']
+      interval: 10s
+      timeout: 8s
+      start_period: 120s
+      retries: 18
     stop_grace_period: 140s
     init: true
     restart: unless-stopped
+    logging: *event-logging
+
+  web:
+    build: ../../Frontend
+    environment:
+      BACKEND_URL: http://api:3000/api
+      ORGANIZER_ORIGIN: https://${SITE_ADDRESS:?Set the public contest hostname}
+      TEAM_ORIGIN: https://${SITE_ADDRESS:?Set the public contest hostname}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 8s
+      start_period: 60s
+      retries: 12
+    init: true
+    restart: unless-stopped
+    logging: *event-logging
 
   caddy:
     image: caddy:2
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?Set the API domain}
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set the public contest hostname}
     ports:
       - "${PUBLISH_ADDRESS:-0.0.0.0}:${HTTP_PORT:-80}:80"
       - "${PUBLISH_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
@@ -76,9 +110,10 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - certificates:/data
     depends_on:
-      api:
+      web:
         condition: service_healthy
     restart: unless-stopped
+    logging: *event-logging
 
 volumes:
   database:

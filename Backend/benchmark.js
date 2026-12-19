@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from './app.js';
@@ -15,11 +16,16 @@ import { createPool } from './postgres.js';
 const { TEST_DATABASE_URL, JUDGE0_URL, JUDGE0_AUTH_TOKEN } = process.env;
 const count = Number(process.env.LOAD_TEAMS ?? 120);
 const concurrency = Number(process.env.JUDGE_WORKERS ?? 4);
+const javaWorkers = Number(process.env.JUDGE_JAVA_WORKERS ?? 1);
+const javaBatchSize = Number(process.env.JUDGE_JAVA_CASES_IN_PARALLEL ?? 1);
+const batchSize = Number(process.env.JUDGE_CASES_IN_PARALLEL ?? 2);
 const deadlineMs = Number(process.env.LOAD_JUDGE_DEADLINE_MS ?? 120000);
 const forcedLanguage = process.env.LOAD_LANGUAGE;
+const bankDirectory = process.env.LOAD_BANK_DIR;
 const languages = ['python', 'cpp', 'java'];
 if (!TEST_DATABASE_URL || !Number.isInteger(count) || count < 1 || count > 200 ||
     !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16 ||
+    !Number.isInteger(javaWorkers) || javaWorkers < 1 || javaWorkers > concurrency ||
     !Number.isFinite(deadlineMs) || deadlineMs < 1000 ||
     (forcedLanguage && !languages.includes(forcedLanguage))) {
   throw new Error('Set TEST_DATABASE_URL, LOAD_TEAMS (1–200), JUDGE_WORKERS (1–16), and optionally LOAD_LANGUAGE (python, cpp, or java).');
@@ -53,9 +59,23 @@ try {
     INSERT INTO bughunt_team (name, code_hash)
     SELECT 'Load Team ' || i, $2 FROM generate_series(1, $1::integer) i`, [count, await hashCode(testCode)]);
   const test = { input: '', expectedOutput: '42' };
-  await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{
-    title: 'Load challenge', points: 10, starter: code, sampleTests: [test], tests: [test, test],
-  }]);
+  let challenges = [{ id: 12, title: 'Load challenge', points: 10,
+    starter: code, fixed: code, tests: [test, test] }];
+  if (bankDirectory) {
+    if (!JUDGE0_URL) throw new Error('LOAD_BANK_DIR requires a live JUDGE0_URL.');
+    const [contest, referenceList] = await Promise.all(['contest.json', 'reference.json']
+      .map(async name => JSON.parse(await readFile(join(bankDirectory, name), 'utf8'))));
+    const references = new Map(referenceList.map(reference => [reference.id, reference.fixed]));
+    challenges = contest.challenges.filter(challenge => (challenge.roundNo ?? 1) === 1)
+      .map(challenge => ({ ...challenge, fixed: references.get(challenge.id) }));
+    if (!challenges.length || challenges.some(challenge => languages.some(language => !challenge.fixed?.[language]))) {
+      throw new Error('The private bank must provide Round 1 questions and reference fixes in all three languages.');
+    }
+  }
+  for (const [index, { id, title, points, starter, tests }] of challenges.entries()) {
+    await pool.query('INSERT INTO bughunt_challenge (id, position, content) VALUES ($1,$2,$3)',
+      [id, index + 1, { title, points, starter, sampleTests: tests.slice(0, 1), tests }]);
+  }
 
   const app = createApp({ game: await createPostgresGame(pool), limitLogin: true });
   server = createServer(app).listen(0, '127.0.0.1');
@@ -80,10 +100,12 @@ try {
   ))));
   const teams = await Promise.all(logins.map(async ({ result }, index) => {
     const language = forcedLanguage || languages[index % languages.length];
+    const challenge = challenges[index % challenges.length];
     await request('/me/language', 'PUT', { language }, result.token, 200);
     return {
       token: result.token,
-      body: { challengeId: 12, language, code: code[language], idempotencyKey: 'load-click' },
+      points: challenge.points,
+      body: { challengeId: challenge.id, language, code: challenge.fixed[language], idempotencyKey: 'load-click' },
     };
   }));
   console.log('Login p95: ' + p95(logins.map(row => row.ms)) + ' ms');
@@ -99,9 +121,9 @@ try {
   const retry = await request('/submissions', 'POST', first.body, first.token, 200);
   assert.equal(retry.submissionId, receipts[0].result.submissionId);
 
-  const queue = createJudgingQueue(pool);
+  const queue = createJudgingQueue(pool, { javaWorkers });
   const judge = JUDGE0_URL
-    ? createJudge0({ url: JUDGE0_URL, authToken: JUDGE0_AUTH_TOKEN })
+    ? createJudge0({ url: JUDGE0_URL, authToken: JUDGE0_AUTH_TOKEN, javaBatchSize, batchSize })
     : { async judge(job) { await sleep(20); return { status: 'accepted', passed: job.content.tests.length }; } };
   const judged = [];
   const judgeTimes = [];
@@ -137,9 +159,11 @@ try {
   assert.equal(solves, count);
   const leaderboard = await request('/public/leaderboard', 'GET', null, null, 200);
   assert.equal(leaderboard.length, count);
-  assert.ok(leaderboard.every(row => row.totalPoints === 10));
+  const expectedPoints = teams.map(team => team.points).sort((a, b) => b - a);
+  assert.deepEqual(leaderboard.map(row => row.totalPoints), expectedPoints);
   const median = values => Math.round([...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]);
-  console.log(JSON.stringify({ workers: concurrency, language: forcedLanguage || 'mixed', retries,
+  console.log(JSON.stringify({ workers: concurrency, javaWorkers, javaBatchSize, batchSize,
+    language: forcedLanguage || 'mixed', profile: bankDirectory ? 'private-round-one-bank' : 'sample', retries,
     firstVerdictMs: Math.round(Math.min(...judged)), medianVerdictMs: median(judged),
     lastVerdictMs: Math.round(Math.max(...judged)), medianJudgeMs: median(judgeTimes) }));
   console.log((JUDGE0_URL ? 'Live Judge0' : 'Simulated judge') + ' verdict p95 after burst: ' + p95(judged) + ' ms');

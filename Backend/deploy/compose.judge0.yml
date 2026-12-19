@@ -1,0 +1,84 @@
+# Optional single-VPS Judge0 services based on the official Linux image.
+x-judge0: &judge0
+  build:
+    context: .
+    dockerfile: Dockerfile.judge0
+  privileged: true
+  networks: [judge]
+  restart: unless-stopped
+  logging: &judge-logging
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "3"
+
+services:
+  judge-server:
+    <<: *judge0
+    volumes:
+      - ./judge0.local.conf:/judge0.conf:ro
+    depends_on:
+      judge-postgres:
+        condition: service_healthy
+      judge-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'ruby', '-rsocket', '-e', 'TCPSocket.new("127.0.0.1", 2358).close']
+      interval: 5s
+      timeout: 5s
+      start_period: 120s
+      retries: 30
+
+  judge-executor:
+    <<: *judge0
+    command: ['./scripts/workers']
+    volumes:
+      - ./judge0.local.conf:/judge0.conf:ro
+      - ../../qa/judge0/bughunt-isolate-job.rb:/api/app/jobs/isolate_job.rb:ro
+    depends_on:
+      judge-server:
+        condition: service_healthy
+
+  judge-postgres:
+    image: postgres:16
+    env_file: ./judge0.local.conf
+    volumes:
+      - judge-db:/var/lib/postgresql/data
+    networks: [judge]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U judge0 -d judge0']
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 30
+    restart: unless-stopped
+    logging: *judge-logging
+
+  judge-redis:
+    image: redis:7.2
+    env_file: ./judge0.local.conf
+    command: ['sh', '-c', 'exec docker-entrypoint.sh --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes:
+      - judge-redis-data:/data
+    networks: [judge]
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    logging: *judge-logging
+
+  worker:
+    networks: [default, judge]
+    depends_on:
+      judge-executor:
+        condition: service_started
+
+networks:
+  judge:
+    internal: true
+
+volumes:
+  judge-db:
+  judge-redis-data:
