@@ -2,12 +2,10 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { LANGUAGE_MAP, fmtTime } from '@/lib/gameData';
+import { LANGUAGE_MAP, buildQuestionBank, fmtTime, isQuestionSolved } from '@/lib/gameData';
+import CourierPanel from './CourierPanel';
 
 const tokenPattern = /(\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:class|def|return|if|else|for|while|public|private|protected|static|void|int|double|float|boolean|bool|new|final|import|extends|super|this|self|const|true|false|True|False|None|null|break|continue)\b|\b\d+(?:\.\d+)?\b)/g;
-
-const QUESTIONS_PER_LEVEL = 5;
-const LEVEL_NAMES = ['Foundation diagnostics', 'System anomalies', 'Core faults'];
 
 function coloredCode(source) {
   return source.split(tokenPattern).map((part, index) => {
@@ -43,10 +41,6 @@ function formatVerdictStatus(status) {
   }
 }
 
-function isQuestionSolved(challenge) {
-  return challenge.status === 'solved' || challenge.status === 'accepted';
-}
-
 export default function ArenaScreen({
   roundNo,
   roundStatus,
@@ -64,12 +58,13 @@ export default function ArenaScreen({
   cheerCount,
   activeVerdict,
   recentVerdicts,
-  submitting,
+  isJudging,
+  resetting,
+  isSolved,
   cooldownSeconds,
   draftStatus,
   notice,
   onSelectRoom,
-  onSelectQuestion,
   onChangeCode,
   onResetCode,
   onSubmit,
@@ -81,10 +76,7 @@ export default function ArenaScreen({
   const advanceRef = useRef(onSelectRoom);
   const reduceMotion = useReducedMotion();
   const isRepair = roundNo === 2;
-  const questions = useMemo(() => rooms.flatMap((room, roomIndex) =>
-    room.challenges.map((challenge, questionIndex) => ({ challenge, roomIndex, questionIndex }))
-  ).sort((a, b) => a.challenge.position - b.challenge.position)
-    .map((question, index) => ({ ...question, number: index + 1 })), [rooms]);
+  const questions = useMemo(() => buildQuestionBank(rooms, roundNo), [rooms, roundNo]);
   const solvedCount = questions.filter(({ challenge }) => isQuestionSolved(challenge)).length;
   const progress = questions.length ? Math.round(100 * solvedCount / questions.length) : 0;
   const paintedLines = useMemo(() => codeValue.split('\n').map(line => coloredCode(line || '\u200b')), [codeValue]);
@@ -93,44 +85,19 @@ export default function ArenaScreen({
   const roomChallenges = curRoom.challenges || [];
   const curSummary = roomChallenges[qIdx] || roomChallenges[0] || null;
   const currentNumber = questions.find(({ challenge }) => challenge.id === curSummary?.id)?.number ?? 0;
-  const previousQuestion = questions.findLast(({ challenge, number }) =>
-    number < currentNumber && challenge.status !== 'locked');
-  const nextQuestion = questions.find(({ challenge, number }) =>
-    number > currentNumber && challenge.status !== 'locked');
+  const available = questions.filter(({ challenge, number }) =>
+    number !== currentNumber && challenge.status !== 'locked');
+  const previousQuestion = available.findLast(q => q.number < currentNumber) ?? available.at(-1);
+  const nextQuestion = available.find(q => q.number > currentNumber) ?? available[0];
+  const unsolved = available.filter(q => !isQuestionSolved(q.challenge));
+  const advanceTo = unsolved.find(q => q.number > currentNumber) ?? unsolved[0];
 
-  const levelSlotCount = LEVEL_NAMES.length * QUESTIONS_PER_LEVEL;
-  const repairLevelIndex = Math.floor(Math.max(0, currentNumber - 1) / QUESTIONS_PER_LEVEL);
-  const levelIndexes = isRepair ? [repairLevelIndex] : LEVEL_NAMES.map((_, index) => index);
-  const questionGroups = levelIndexes.map(index => {
-    const title = `Level ${String(index + 1).padStart(2, '0')}`;
-    return {
-      title: isRepair ? title : `${title} · ${LEVEL_NAMES[index]}`,
-      slots: Array.from({ length: QUESTIONS_PER_LEVEL }, (_, offset) => {
-        const number = index * QUESTIONS_PER_LEVEL + offset + 1;
-        return questions[number - 1] ?? { number };
-      }),
-    };
-  });
-  if (!isRepair && questions.length > levelSlotCount) {
-    questionGroups.push({ title: 'Additional questions', slots: questions.slice(levelSlotCount) });
-  }
-
-  const isSolved =
-    curSummary?.status === 'solved' ||
-    curSummary?.status === 'accepted' ||
-    (activeVerdict?.status === 'accepted' && activeVerdict.challengeId === curSummary?.id);
   const isPaused = roundStatus === 'paused';
-  const isJudging =
-    submitting ||
-    activeVerdict?.status === 'queued' ||
-    activeVerdict?.status === 'running';
+  const busy = isJudging || resetting;
+  const readOnly = busy || isSolved;
+  const actionsDisabled = readOnly || !selectedDetail || loadingDetail;
 
   const langInfo = LANGUAGE_MAP[lang] || { name: lang };
-
-  const acceptedRoomIndex = activeVerdict?.status === 'accepted'
-    ? rooms.findIndex(room => room.cleared && room.challenges.some(item => item.id === activeVerdict.challengeId))
-    : -1;
-  const nextRoomIndex = acceptedRoomIndex < 0 ? -1 : rooms.findIndex(room => !room.cleared);
 
   useEffect(() => {
     advanceRef.current = onSelectRoom;
@@ -141,22 +108,17 @@ export default function ArenaScreen({
   }, [isRepair]);
 
   useEffect(() => {
-    if (!isRepair || acceptedRoomIndex < 0 || shownVerdict.current === activeVerdict.id) return;
-    if (nextRoomIndex < 0) {
-      shownVerdict.current = activeVerdict.id;
-      return;
-    }
+    if (isJudging || activeVerdict?.status !== 'accepted' || activeVerdict.challengeId !== curSummary?.id ||
+        shownVerdict.current === activeVerdict.id || !advanceTo) return;
     const timer = setTimeout(() => {
       shownVerdict.current = activeVerdict.id;
-      const nextRepairIndex = rooms[nextRoomIndex].challenges.findIndex(item => !isQuestionSolved(item));
-      advanceRef.current(nextRoomIndex, Math.max(0, nextRepairIndex));
-    }, reduceMotion ? 700 : 2100);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [isRepair, acceptedRoomIndex, nextRoomIndex, activeVerdict, reduceMotion, rooms]);
+      advanceRef.current(advanceTo.roomIndex, advanceTo.questionIndex);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [isJudging, activeVerdict, curSummary?.id, advanceTo]);
 
   function handleEditorKeyDown(event) {
+    if (readOnly || event.currentTarget.disabled) return;
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === 'Escape') {
       skipNextIndent.current = true;
@@ -234,7 +196,7 @@ export default function ArenaScreen({
       <div className="split zero-arena-grid">
         <div className="card zero-arena-workspace">
           <header className="zero-arena-clock">
-            <div className="label" id="roundLabel">Round {String(roundNo).padStart(2, '0')} · {curRoom.name}</div>
+            <div className="label" id="roundLabel">Round {String(roundNo).padStart(2, '0')} · {isRepair ? curRoom.systemName : curRoom.name}</div>
             <div className="zero-arena-time">
               <span className="muted" id="arena-time-label">{isPaused ? 'Round paused' : 'Time left'}</span>
               <span className={`timer ${remainingSeconds <= 300 ? 'low' : ''}`} id="timer" role="timer" aria-labelledby="arena-time-label">
@@ -292,7 +254,7 @@ export default function ArenaScreen({
                   id="prevQ"
                   type="button"
                   aria-label="Previous question"
-                  disabled={!previousQuestion}
+                  disabled={busy || !previousQuestion}
                   onClick={() => onSelectRoom(previousQuestion.roomIndex, previousQuestion.questionIndex)}
                 >
                   ← Prev
@@ -306,7 +268,7 @@ export default function ArenaScreen({
                   id="nextQ"
                   type="button"
                   aria-label="Next question"
-                  disabled={!nextQuestion}
+                  disabled={busy || !nextQuestion}
                   onClick={() => onSelectRoom(nextQuestion.roomIndex, nextQuestion.questionIndex)}
                 >
                   Next →
@@ -322,31 +284,11 @@ export default function ArenaScreen({
               </div>}
             </div>
 
-            {(!isRepair || roomChallenges.length > 1) && <div className="qnav" id="chips" style={{ marginBottom: 8 }}>
-              {roomChallenges.map((item, i) => {
-                const itemSolved = isQuestionSolved(item);
-                const itemNumber = questions.find(({ challenge }) => challenge.id === item.id)?.number;
-                const active = i === qIdx;
-                return (
-                  <motion.button
-                    key={item.id}
-                    whileTap={{ scale: 0.94 }}
-                    className={`chip ${active ? 'on' : ''} ${itemSolved ? 'solved' : ''}`}
-                    type="button"
-                    disabled={item.status === 'locked'}
-                    onClick={() => onSelectQuestion(i)}
-                  >
-                    {itemSolved ? '✓ ' : ''}Q{itemNumber}
-                  </motion.button>
-                );
-              })}
-            </div>}
-
             {loadingDetail ? (
               <div className="muted" style={{ padding: '18px 0' }}>
                 Loading challenge & saved draft…
               </div>
-            ) : curSummary ? (
+            ) : curSummary && selectedDetail ? (
               <AnimatePresence mode="wait">
                 <motion.div
                   key={curSummary.id}
@@ -355,7 +297,6 @@ export default function ArenaScreen({
                   exit={{ opacity: 0, x: isRepair && !reduceMotion ? -16 : 0, y: isRepair ? 0 : -6 }}
                   transition={{ duration: 0.18 }}
                 >
-                  {isRepair && <p className="drift-repair-level">Repair {currentRoomIndex + 1} of {rooms.length} · {curRoom.name}</p>}
                   <div className={isRepair ? 'drift-repair-title' : undefined} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                     <h2 id="qTitle" style={{ marginBottom: 4 }}>
                       {selectedDetail?.title || curSummary.title}
@@ -365,50 +306,48 @@ export default function ArenaScreen({
                       {curSummary.points ?? 0} pts
                     </span>}
                   </div>
-                  <p className="prompt" id="qPrompt">
-                    {selectedDetail?.story || selectedDetail?.expectedBehavior || 'Fix the bug in this code and submit.'}
-                  </p>
-                  {selectedDetail?.statement && (
-                    <details className="drift-repair-hint" open>
-                      <summary>Problem, input, output, and constraints</summary>
+                  <details className="drift-repair-hint zero-description" inert={isJudging}>
+                    <summary>Question description</summary>
+                    {selectedDetail.story && <p className="prompt" id="qPrompt">{selectedDetail.story}</p>}
+                    {selectedDetail.statement && (
                       <p style={{ whiteSpace: 'pre-wrap' }}>{selectedDetail.statement}</p>
-                    </details>
-                  )}
-                  {isRepair && (
-                    <div className="drift-repair-guide">
-                      <h3>What to do</h3>
-                      <ol>
-                        <li>{selectedDetail?.expectedBehavior || 'Find and fix the fault in the supplied code.'}</li>
-                        <li>Check the public example, then submit your repair.</li>
-                      </ol>
-                    </div>
-                  )}
-                  {isRepair && sampleTests[0] && (
-                    <>
-                      <p className="drift-repair-example">
-                        <strong>Example</strong> <code>{sampleTests[0].input}</code> → <code>{sampleTests[0].expectedOutput}</code>
+                    )}
+                    {isRepair && (
+                      <div className="drift-repair-guide">
+                        <h3>What to do</h3>
+                        <ol>
+                          <li>{selectedDetail.expectedBehavior}</li>
+                          <li>Check the public example, then submit your repair.</li>
+                        </ol>
+                      </div>
+                    )}
+                    {isRepair && sampleTests[0] && (
+                      <>
+                        <p className="drift-repair-example">
+                          <strong>Example</strong> <code>{sampleTests[0].input}</code> → <code>{sampleTests[0].expectedOutput}</code>
+                        </p>
+                        <details className="drift-repair-hint">
+                          <summary>Show a hint</summary>
+                          <p>Trace the starter code with the example input. Find the first place its result differs from what the repair brief expects.</p>
+                        </details>
+                      </>
+                    )}
+                    {!isRepair && selectedDetail.expectedBehavior ? (
+                      <p className="prompt" style={{ marginTop: 0, color: 'var(--accent-2)' }}>
+                        <strong>Expected:</strong> {selectedDetail.expectedBehavior}
                       </p>
-                      <details className="drift-repair-hint">
-                        <summary>Show a hint</summary>
-                        <p>Trace the starter code with the example input. Find the first place its result differs from what the repair brief expects.</p>
-                      </details>
-                    </>
-                  )}
-                  {!isRepair && selectedDetail?.story && selectedDetail?.expectedBehavior ? (
-                    <p className="prompt" style={{ marginTop: 0, color: 'var(--accent-2)' }}>
-                      <strong>Expected:</strong> {selectedDetail.expectedBehavior}
-                    </p>
-                  ) : null}
+                    ) : null}
+                  </details>
                 </motion.div>
               </AnimatePresence>
             ) : (
-              <p className="muted">Waiting for round challenges…</p>
+              <p className="muted">{curSummary ? 'Question details unavailable.' : 'Waiting for round challenges…'}</p>
             )}
 
             <div className="drift-editor-head">
               <span>{({ cpp: 'main.cpp', java: 'Main.java', python: 'main.py' })[lang] || 'Repair code'}</span>
               {isRepair ? (
-                <button type="button" className="secondary-btn" disabled={!curSummary || loadingDetail} onClick={handleJumpToRepair}>
+                <button type="button" className="secondary-btn" disabled={actionsDisabled} onClick={handleJumpToRepair}>
                   Jump to repair
                 </button>
               ) : <span>{langInfo.name} · {paintedLines.length} {paintedLines.length === 1 ? 'line' : 'lines'}</span>}
@@ -428,7 +367,8 @@ export default function ArenaScreen({
                   aria-label="Code editor"
                   aria-description="Tab indents. Press Escape then Tab to move focus out of the editor."
                   value={codeValue}
-                  disabled={!curSummary || loadingDetail}
+                  readOnly={readOnly}
+                  disabled={busy || !selectedDetail || loadingDetail}
                   onScroll={handleScroll}
                   onKeyDown={handleEditorKeyDown}
                   onBlur={() => { skipNextIndent.current = false; }}
@@ -438,50 +378,27 @@ export default function ArenaScreen({
             </div>
 
             <div className="actions">
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  className="secondary-btn"
-                  id="resetBtn"
-                  type="button"
-                  disabled={!curSummary || loadingDetail}
-                  onClick={onResetCode}
-                >
-                  Reset code
-                </motion.button>
-                {selectedDetail?.id === curSummary?.id && selectedDetail?.demoAnswer && (
-                  <button className="secondary-btn" type="button" disabled={loadingDetail || isJudging}
-                    onClick={() => {
-                      onChangeCode(selectedDetail.demoAnswer);
-                      codeRef.current?.focus();
-                    }}>
-                    Load demo answer
-                  </button>
-                )}
-              </div>
+              <button id="resetBtn" type="button" className="secondary-btn"
+                disabled={actionsDisabled} onClick={onResetCode}>
+                {resetting ? 'Resetting…' : 'Reset code'}
+              </button>
               <div className="action-right">
-                {draftStatus ? (
-                  <span className="muted" style={{ fontSize: '0.78rem', fontFamily: 'var(--mono)' }}>
-                    {draftStatus}
-                  </span>
-                ) : null}
+                <span className="zero-submit-status" role="status">
+                  {isJudging ? formatVerdictStatus(activeVerdict?.status || 'queued')
+                    : isSolved ? 'Accepted'
+                    : cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s`
+                    : draftStatus}
+                </span>
                 <motion.button
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.97 }}
                   className="primary submit-btn"
                   id="submitBtn"
                   type="button"
-                  disabled={!curSummary || loadingDetail || roundStatus !== 'running' || remainingSeconds <= 0 ||
-                    isJudging || cooldownSeconds > 0 || (isRepair && isSolved)}
+                  disabled={actionsDisabled || roundStatus !== 'running' || remainingSeconds <= 0 || cooldownSeconds > 0}
                   onClick={onSubmit}
                 >
-                  {cooldownSeconds > 0
-                    ? `Wait ${cooldownSeconds}s`
-                    : isJudging
-                    ? formatVerdictStatus(activeVerdict?.status || 'queued')
-                    : isSolved
-                    ? 'Solved ✓'
-                    : isRepair ? 'Submit repair' : 'Submit solution'}
+                  Submit
                 </motion.button>
               </div>
             </div>
@@ -554,28 +471,33 @@ export default function ArenaScreen({
               <div className="stat"><div className="k">Wrong</div><div className="v" id="wrongCount">{wrong}</div></div>
               <div className="stat"><div className="k">Points</div><div className="v" id="pointsCount">{points}</div></div>
             </div>
+            {isRepair && rooms.length > 0 && (
+              <CourierPanel rooms={rooms} currentRoomIndex={currentRoomIndex} judging={isJudging} />
+            )}
           </section>
 
           <details className="card zero-question-bank" open>
-            <summary>Round {roundNo} question bank · {solvedCount} of {questions.length} solved</summary>
-            {questionGroups.map(({ title, slots }) => (
-              <div className="zero-question-group" key={slots[0]?.number ?? title}>
-                <h3>{title} <span>{slots.filter(({ challenge }) => challenge && isQuestionSolved(challenge)).length} of {slots.length} solved</span></h3>
-                <div className="zero-question-list">
-                  {slots.map(({ challenge, roomIndex, questionIndex, number }) => {
-                    const isLocked = challenge?.status === 'locked';
-                    return (
-                      <button key={number} type="button" disabled={!challenge || isLocked}
-                        aria-current={currentNumber === number ? 'true' : undefined}
-                        title={challenge?.title} onClick={() => onSelectRoom(roomIndex, questionIndex)}>
-                        <span>Q{number}</span>
-                        <small>{!challenge ? 'TBD' : isLocked ? 'Locked' : isQuestionSolved(challenge) ? 'Solved' : challenge.difficulty || 'Open'}</small>
-                      </button>
-                    );
-                  })}
-                </div>
+            <summary inert={isJudging}>Round {roundNo} question bank · {solvedCount} of {questions.length} solved</summary>
+            <div className="zero-question-group">
+              {isRepair && <h3>Repair sequence</h3>}
+              <div className="zero-question-list">
+                {questions.map(({ challenge, roomIndex, questionIndex, number }) => {
+                  const isLocked = challenge.status === 'locked';
+                  const solved = isQuestionSolved(challenge);
+                  const label = `Q${number} · ${challenge.title} · ${challenge.points} pts`;
+                  return (
+                    <button key={challenge.id} type="button" disabled={busy || isLocked}
+                      className={solved ? 'solved' : undefined}
+                      aria-current={currentNumber === number ? 'true' : undefined}
+                      title={label} aria-label={`${label} · ${isLocked ? 'Locked' : solved ? 'Solved' : challenge.difficulty}`}
+                      onClick={() => onSelectRoom(roomIndex, questionIndex)}>
+                      <span>Q{number}</span>
+                      <small>{isLocked ? 'Locked' : solved ? 'Solved' : challenge.difficulty}</small>
+                    </button>
+                  );
+                })}
               </div>
-            ))}
+            </div>
           </details>
         </aside>
       </div>

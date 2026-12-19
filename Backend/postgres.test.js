@@ -14,6 +14,36 @@ import { createPool, transaction } from './postgres.js';
 
 const database = process.env.TEST_DATABASE_URL;
 
+test('the last committed repair closes submissions and tab strikes for that team only', { skip: !database }, async t => {
+  const pool = await isolatedPool(t);
+  await transaction(pool, prepareRounds);
+  await pool.query("INSERT INTO bughunt_round VALUES (1, now() - interval '2 hours', now() - interval '1 hour')");
+  await pool.query("UPDATE bughunt_round SET started_at = now() - interval '1 minute', ends_at = now() + interval '1 hour' WHERE id = 2");
+  await pool.query(`INSERT INTO bughunt_challenge (id, position, round_id, content)
+    SELECT n, n, 2, $1 FROM generate_series(1,10) n`, [{ points: 5, tests: [{}] }]);
+  await pool.query(`WITH accepted AS (
+    INSERT INTO bughunt_submission (team_id, challenge_id, language, code, retry_key, status, total_tests, submitted_at)
+    SELECT 1, n, 'python', 'print(1)', n::text, 'accepted', 1, now() - interval '30 seconds'
+    FROM generate_series(1,9) n RETURNING id, challenge_id
+  ) INSERT INTO bughunt_solve SELECT 1, challenge_id, id, 5 FROM accepted`);
+  const game = await createPostgresGame(pool);
+  const { team, token } = await game.login('Nova Squad', 'local-test-unique-code');
+  await game.selectLanguage(team, 'python');
+  const last = game.findChallenge('10');
+  const { attempt } = await game.queueSubmission(team, last, 'print(1)', 'final');
+  const queue = createJudgingQueue(pool);
+  await queue.finish(await queue.claim(), { status: 'accepted', passed: 1 });
+  assert.equal((await game.queueSubmission(team, last, 'print(1)', 'final')).attempt.id, attempt.id);
+  assert.equal((await game.queueSubmission(team, last, 'print(1)', 'late')).ended, true);
+  assert.equal(await game.reportTabSwitch(token, 2, 'a'.repeat(32)), 'inactive');
+  assert.equal((await game.teamForToken(token)).tabSwitches, 0);
+  assert.equal((await game.currentRound()).status, 'running');
+  const api = requestFrom(await listen(createServer(createApp({ game })), t));
+  const { body } = await api('/rounds/current', 'GET', null, token);
+  assert.equal(body.status, 'ended');
+  assert.equal(body.teamCompleted, true);
+});
+
 test('the queue limits concurrent Java jobs and still claims another language', { skip: !database }, async t => {
   const pool = await isolatedPool(t);
   await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{ points: 10 }]);
@@ -93,7 +123,7 @@ function requestFrom(api) {
 test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { skip: !database }, async t => {
   const pool = await isolatedPool(t);
   await pool.query(`INSERT INTO bughunt_round VALUES (1, now() - interval '1 minute', now() + interval '1 hour')`);
-  await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1)', [{
+  await pool.query('INSERT INTO bughunt_challenge VALUES (12,1,$1),(13,2,$1)', [{
     title: 'Thruster Sum', points: 10, starter: { python: 'print(0)' },
     sampleTests: [{ input: '2 3', expectedOutput: '5' }],
     tests: [{ input: '2 3', expectedOutput: '5' }, { input: '99 1', expectedOutput: '100' }],
@@ -124,12 +154,20 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
   assert.ok(!JSON.stringify(challenge.body).includes('99 1'));
 
   const body = { language: 'python', challengeId: 12, code: 'print(5)', idempotencyKey: 'same-click' };
+  const draftPath = '/drafts/12/python';
+  assert.equal((await request(draftPath, 'PUT', { code: 'old draft' }, token)).status, 204);
   const attempts = await Promise.all([request('/submissions', 'POST', body, token),
     request('/submissions', 'POST', body, token)]);
   assert.deepEqual(attempts.map(a => a.status).sort(), [200, 202]);
   const { submissionId } = attempts[0].body;
   assert.equal(attempts[1].body.submissionId, submissionId);
   assert.equal((await request('/submissions', 'POST', { ...body, idempotencyKey: 'new-click' }, token)).status, 429);
+  assert.deepEqual((await request(draftPath, 'GET', null, token)).body,
+    { status: 'queued', submissionId, code: body.code });
+  assert.equal((await request(draftPath, 'PUT', { code: 'changed' }, token)).status, 409);
+  assert.equal((await request(draftPath, 'DELETE', null, token)).status, 409);
+  await pool.query("UPDATE bughunt_submission SET submitted_at = now() - interval '10 seconds' WHERE id = $1", [submissionId]);
+  assert.equal((await request('/submissions', 'POST', { ...body, idempotencyKey: 'pending' }, token)).status, 409);
 
   const queue = createJudgingQueue(pool);
   const [a, b] = await Promise.all([queue.claim(), queue.claim()]);
@@ -148,7 +186,10 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
   assert.equal((await rebuilt.standings())[0].totalPoints, 10);
 
   await pool.query(`UPDATE bughunt_submission SET submitted_at = now() - interval '10 seconds' WHERE id = $1`, [submissionId]);
-  const retry = await request('/submissions', 'POST', { ...body, idempotencyKey: 'outage' }, token);
+  assert.deepEqual((await request(draftPath, 'GET', null, token)).body,
+    { status: 'accepted', submissionId, code: body.code });
+  assert.equal((await request('/submissions', 'POST', { ...body, idempotencyKey: 'solved' }, token)).status, 409);
+  const retry = await request('/submissions', 'POST', { ...body, challengeId: 13, idempotencyKey: 'outage' }, token);
   assert.equal(retry.status, 202);
   for (let i = 0; i < 3; i += 1) {
     const claimed = await queue.claim();
@@ -171,7 +212,7 @@ test('PostgreSQL receipt, Judge0 protocol, scoring and private responses', { ski
   const recoveredReceipt = await rebuilt.findSubmission(team, String(recovered.id));
   assert.equal(recoveredReceipt.status, 'accepted');
   assert.deepEqual(recoveredReceipt.submittedAt, failedReceipt.submittedAt);
-  assert.equal((await rebuilt.standings())[0].totalPoints, 10);
+  assert.equal((await rebuilt.standings())[0].totalPoints, 20);
   assert.equal((await rebuilt.adminActivity()).filter(event => event.action === 'judge_retry').length, 1);
 });
 

@@ -44,9 +44,16 @@ export function createEditorController(game) {
       return res.json(challengeDetailView(display, { language: team.language, solved: completed.has(challenge.id) }));
     },
 
-    requireDraftLanguage(req, res, next) {
+    async requireDraftAccess(req, res, next) {
       if (req.params.language !== req.team.language) {
         return error(res, 400, 'validation_error', 'Use the language your team selected.');
+      }
+      const answer = await game.lockedAnswer(req.team, req.challenge.id);
+      if (answer) {
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          return res.json({ code: answer.code, status: answer.status, submissionId: answer.id });
+        }
+        return error(res, 409, 'answer_locked', 'This answer is being judged or has already been accepted.');
       }
       next();
     },

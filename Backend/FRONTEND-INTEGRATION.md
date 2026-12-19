@@ -55,7 +55,7 @@ Paths below are relative to the API base URL. Team requests need the token.
 | `GET /me/summary` | Team token. | `{assigned, solved, points, wrongSubmissions, tabSwitches, penaltySeconds}`. |
 | `GET /challenges` | Team token and chosen language. | Array of `{id, position, room, title, difficulty, points, status, languages}`. A list item's `languages` is an array of strings. |
 | `GET /challenges/:id` | Team token and ID from the room list. | The room fields plus `story`, `expectedBehavior`, and `sampleTests` as an array of `{input, expectedOutput}`. In this response, `languages` contains `{language, buggyCode}` objects. |
-| `GET /drafts/:id/:language` | Team token and chosen language. | `{code}`. Treat `404` as a missing draft and load the challenge's `buggyCode`. |
+| `GET /drafts/:id/:language` | Team token and chosen language. | `{code}` for an editable draft. A queued, running or accepted submission returns its exact `{code, status, submissionId}` instead. Treat `404` as a missing draft and load the challenge's `buggyCode`. |
 | `PUT /drafts/:id/:language` | `{code}`. | `204`, empty body. |
 | `DELETE /drafts/:id/:language` | Team token. | `204`, empty body. Restore the starter code in the editor after a reset. |
 | `POST /submissions` | `{challengeId, language, code, idempotencyKey}`. | `202` with `{submissionId, status}`. A retry with the original key returns the existing receipt and `200`. |
@@ -71,7 +71,7 @@ Paths below are relative to the API base URL. Team requests need the token.
 | `running` | Load `GET /challenges` for this round. Let teams switch freely between rooms and submit. Count down from `endsAt - serverTime`. |
 | `paused` | Keep the editor available and disable Submit. Display the time remaining at the pause using `endsAt - pausedAt`. |
 | `intermission` | Show the break countdown using `intermissionEndsAt - serverTime`. Round 2 is next. Hide the question list and keep checking for round updates. |
-| `ended` | Show that the event is over. Keep verdicts and the leaderboard available. |
+| `ended` | Keep verdicts and the leaderboard available. When `teamCompleted` is true, this team has solved all 10 Round 2 challenges. Show the ship launch once and open the leaderboard. The organizer's round clock continues for other teams. |
 
 Poll `GET /rounds/current` about every five seconds while the tab is visible, and refresh immediately when it regains focus. Re-fetch the challenge list when the round opens or changes. The API decides whether a submission arrived in time. An accepted receipt can still receive a verdict after the timer reaches zero. Keep an editor draft in the browser if its last save fails at the round change.
 
@@ -182,6 +182,7 @@ Render status even when `message` is null. Keep hidden inputs, expected outputs,
 ## Handle these responses in the UI
 
 - `401` with `error.code: "unauthorized"` after a team request means sign in again.
+- `409` with `answer_locked` means a pending or accepted answer cannot be overwritten, reset or submitted again. Retry the original receipt with its existing key if needed.
 - `409` with `language_required` means show the language picker. `language_already_selected` means reload `GET /me`.
 - `403` with `round_not_running` means show a waiting or ended state. Check `GET /rounds/current`.
 - `429` on Submit means use `error.retryAfterSeconds` for the button countdown. The rehearsal accepts a new attempt every eight seconds per team.

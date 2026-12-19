@@ -4,19 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { ApiError, submissionUnconfirmed, teamApi } from '@/lib/api';
 import { readServerClock, syncServerClock } from '@/lib/serverClock';
+import { courierParts } from '@/lib/courier-scene';
 import {
   LANGUAGE_MAP,
   ROUND_SECONDS,
   buildRoomsFromChallenges,
+  isQuestionSolved,
 } from '@/lib/gameData';
 import SpaceBackdrop from './SpaceBackdrop';
 import TopBar from './TopBar';
 import SignalCheckIn from './SignalCheckIn';
-import RoundOneComplete from './RoundOneComplete';
 import RoundTwoComplete from './RoundTwoComplete';
 import ArenaScreen from './ArenaScreen';
 import LeaderboardScreen from './LeaderboardScreen';
-import ConfettiBurst from './ConfettiBurst';
 import SignalNotice from './SignalNotice';
 
 const LEGACY_SESSION_KEY = 'bughunt.session.v2';
@@ -60,8 +60,6 @@ export default function BugHuntApp() {
   const [disqualification, setDisqualification] = useState('');
   const tabSwitchRef = useRef([]);
   const tabSwitchInFlightRef = useRef(false);
-  const [roundOneHandoff, setRoundOneHandoff] = useState(false);
-  const roundOneSignals = useRef(null);
   const roundTwoRooms = useRef([]);
   const [roundError, setRoundError] = useState('');
   const [serverClock, setServerClock] = useState(null);
@@ -88,6 +86,9 @@ export default function BugHuntApp() {
   const [activeVerdict, setActiveVerdict] = useState(null);
   const [recentVerdicts, setRecentVerdicts] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [reloadAnswer, setReloadAnswer] = useState(0);
+  const pendingSubmission = useRef(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [cooldownDeadline, setCooldownDeadline] = useState(null);
 
@@ -97,22 +98,26 @@ export default function BugHuntApp() {
   const [mascotText, setMascotText] = useState('Hi! Find the bug in this function, then submit.');
   const [cheerCount, setCheerCount] = useState(0);
   const [notice, setNotice] = useState('');
-  const [burstKey, setBurstKey] = useState(0);
 
   const [popup, setPopup] = useState(null);
   const [announcement, setAnnouncement] = useState(null);
   const [readAnnouncementKey, setReadAnnouncementKey] = useState(null);
   const popupTimerRef = useRef(null);
-  const draftSaveTimerRef = useRef(null);
+  const draftSaveTimers = useRef(new Map());
+  const draftWrites = useRef(new Map());
   const verdictPollTimerRef = useRef(null);
   const prevRoundKeyRef = useRef(null);
-  const prevClearedRoomsRef = useRef(new Set());
   const roundRequestSequence = useRef(0);
   const latestRoundResponse = useRef(0);
 
   const rooms = useMemo(() => buildRoomsFromChallenges(challenges, roundState?.roundNo), [challenges, roundState?.roundNo]);
   const curRoom = rooms[roomIndex] || null;
   const curChallenge = curRoom?.challenges?.[qIdx] || null;
+  const currentDetail = selectedDetail?.id === curChallenge?.id ? selectedDetail : null;
+  const solved = isQuestionSolved(curChallenge) || isQuestionSolved(currentDetail) ||
+    (activeVerdict?.status === 'accepted' && activeVerdict.challengeId === curChallenge?.id);
+  const controlsLocked = screen === 's-arena' && (submitting || resetting);
+  const canEdit = Boolean(currentDetail && !loadingDetail && !solved && !controlsLocked && screen === 's-arena');
 
   const showPopup = useCallback((text, tone = 'error') => {
     setPopup({ text, tone });
@@ -131,6 +136,8 @@ export default function BugHuntApp() {
       setToken(null);
       setTeam(null);
       setSubmitting(false);
+      setResetting(false);
+      pendingSubmission.current = null;
       setCooldownSeconds(0);
       setCooldownDeadline(null);
       setNotice('');
@@ -139,8 +146,6 @@ export default function BugHuntApp() {
       setQIdx(0);
       setRoundState(null);
       setServerClock(null);
-      setRoundOneHandoff(false);
-      roundOneSignals.current = null;
       roundTwoRooms.current = [];
       setChallenges([]);
       setSelectedDetail(null);
@@ -152,9 +157,9 @@ export default function BugHuntApp() {
       setAnnouncement(null);
       setScreen('s-login');
       prevRoundKeyRef.current = null;
-      prevClearedRoomsRef.current = new Set();
       if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
-      if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
+      for (const timer of draftSaveTimers.current.values()) clearTimeout(timer);
+      draftSaveTimers.current.clear();
       try {
         localStorage.removeItem(PENDING_TAB_SWITCH_KEY);
         localStorage.removeItem(PENDING_SUB_KEY);
@@ -204,7 +209,7 @@ export default function BugHuntApp() {
   }, [showDisqualification, signOut]);
 
   async function handleLogout() {
-    if (!token || loggingOut) return;
+    if (!token || loggingOut || controlsLocked) return;
     setLoggingOut(true);
     try {
       await teamApi.logout(token);
@@ -230,6 +235,12 @@ export default function BugHuntApp() {
       if (err.status === 401) {
         if ((fallbackToken || token) === sessionRef.current) {
           signOut('Session expired or access code was replaced. Please sign in again.');
+        }
+        return true;
+      }
+      if (err.status === 409 && err.code === 'answer_locked') {
+        if (!pendingSubmission.current && sessionRef.current === (fallbackToken || token)) {
+          setReloadAnswer(value => value + 1);
         }
         return true;
       }
@@ -319,7 +330,7 @@ export default function BugHuntApp() {
   }, [signOut, showPopup, verifyTabSwitch]);
 
   useEffect(() => {
-    if (!token || screen !== 's-waiting' || roundState?.status === 'ended') return;
+    if (!token || screen !== 's-waiting' || (roundState?.roundNo === 2 && roundState.status === 'ended')) return;
     function guardWaitingRoom() {
       if (sessionRef.current === token && !window.history.state?.bugHuntWaitingRoom) {
         window.history.pushState({ ...window.history.state, bugHuntWaitingRoom: true }, '', window.location.href);
@@ -328,7 +339,7 @@ export default function BugHuntApp() {
     guardWaitingRoom();
     window.addEventListener('popstate', guardWaitingRoom);
     return () => window.removeEventListener('popstate', guardWaitingRoom);
-  }, [token, screen, roundState?.status]);
+  }, [token, screen, roundState?.roundNo, roundState?.status]);
 
   const announcementStorageKey = token ? `${READ_ANNOUNCEMENT_KEY}.${token}` : null;
   const announcementKey = announcement ? `${announcement.id}:${announcement.createdAt}` : null;
@@ -362,38 +373,46 @@ export default function BugHuntApp() {
     [handleTeamApiError]
   );
 
+  // Keep the previous ship for the last repair. A returning team has already seen takeoff.
+  const finishRepairs = useCallback(() => {
+    if (prevRoundKeyRef.current === '2:complete') return;
+    prevRoundKeyRef.current = '2:complete';
+    const showLaunch = roundTwoRooms.current.length > 0;
+    setRoundState(current => ({ ...current, roundNo: 2, status: 'ended', teamCompleted: true }));
+    setScreen(showLaunch ? 's-launch' : 's-board');
+    window.scrollTo({ top: 0 });
+  }, []);
+
   const fetchChallenges = useCallback(
     async (tok, roundNo, selectFirstRepair = false) => {
       if (!tok) return;
       try {
         const list = await teamApi.challenges(tok);
-        if (Array.isArray(list) && sessionRef.current === tok) {
+        if (Array.isArray(list) && sessionRef.current === tok &&
+            prevRoundKeyRef.current !== '2:complete' &&
+            prevRoundKeyRef.current?.startsWith(`${roundNo}:`)) {
           setChallenges(list);
-          if (roundNo === 1) roundOneSignals.current = {
-            recovered: list.filter(challenge => challenge.status === 'solved').length, total: list.length,
-          };
           const nextRooms = buildRoomsFromChallenges(list, roundNo);
+          if (roundNo === 2 && nextRooms.length === courierParts.length && nextRooms.every(room => room.cleared)) {
+            finishRepairs();
+            return;
+          }
           if (roundNo === 2 && nextRooms.length) roundTwoRooms.current = nextRooms;
-          if (roundNo === 2 && selectFirstRepair) {
+          const pendingId = pendingSubmission.current?.challengeId;
+          const pendingRoom = pendingId && nextRooms.find(room => room.challenges.some(q => q.id === pendingId));
+          if (pendingRoom) {
+            setRoomIndex(pendingRoom.index);
+            setQIdx(pendingRoom.challenges.findIndex(q => q.id === pendingId));
+          } else if (roundNo === 2 && selectFirstRepair) {
             setRoomIndex(Math.max(0, nextRooms.findIndex(room => !room.cleared && !room.locked)));
             setQIdx(0);
           }
-          const newlyCleared = nextRooms.filter(
-            (r) => r.cleared && !prevClearedRoomsRef.current.has(r.name)
-          );
-          if (prevClearedRoomsRef.current.size > 0 && newlyCleared.length > 0) {
-            setBurstKey((k) => k + 1);
-            setMascotText(`Room cleared: ${newlyCleared[0].name}!`);
-          }
-          prevClearedRoomsRef.current = new Set(
-            nextRooms.filter((r) => r.cleared).map((r) => r.name)
-          );
         }
       } catch (err) {
         await handleTeamApiError(err, tok);
       }
     },
-    [handleTeamApiError]
+    [finishRepairs, handleTeamApiError]
   );
 
   const fetchLeaderboard = useCallback(
@@ -420,21 +439,26 @@ export default function BugHuntApp() {
       try {
         const r = await teamApi.currentRound(tok);
         if (sessionRef.current !== tok || sequence < latestRoundResponse.current) return;
+        if (prevRoundKeyRef.current === '2:complete') return;
         latestRoundResponse.current = sequence;
         setRoundError('');
+        if (r?.roundNo === 2 && r.teamCompleted) {
+          finishRepairs();
+          return;
+        }
         setRoundState(r);
         setServerClock(syncServerClock(r?.serverTime));
 
         const key = `${r?.roundNo ?? ''}:${r?.status ?? ''}`;
         const prevKey = prevRoundKeyRef.current;
         prevRoundKeyRef.current = key;
-        if (r?.roundNo === 2 && ['1:running', '1:paused'].includes(prevKey)) {
-          setRoundOneHandoff(roundOneSignals.current ?? {});
-        }
 
         if (r?.status === 'running' || r?.status === 'paused') {
           if (key !== prevKey) {
             if (prevKey && !prevKey.startsWith(`${r?.roundNo ?? ''}:`)) {
+              setChallenges([]);
+              setSelectedDetail(null);
+              setActiveVerdict(null);
               setRoomIndex(0);
               setQIdx(0);
             }
@@ -442,10 +466,16 @@ export default function BugHuntApp() {
             if (sessionRef.current !== tok || prevRoundKeyRef.current !== key) return;
             setScreen((cur) => (cur === 's-waiting' || cur === 's-login' ? 's-arena' : cur));
           }
-        } else if (['scheduled', 'intermission', 'ended'].includes(r?.status)) {
+        } else if (key !== prevKey && ['scheduled', 'intermission', 'ended'].includes(r?.status)) {
           setChallenges([]);
           setSelectedDetail(null);
-          setScreen((cur) => (cur === 's-arena' ? 's-waiting' : cur));
+          // Return teams from either the arena or standings once, then allow break navigation.
+          if (['1:running', '1:paused'].includes(prevKey)) {
+            setScreen('s-waiting');
+            window.scrollTo({ top: 0 });
+          } else {
+            setScreen((cur) => (cur === 's-arena' ? 's-waiting' : cur));
+          }
         }
       } catch (err) {
         if (sessionRef.current !== tok || sequence < latestRoundResponse.current) return;
@@ -455,11 +485,11 @@ export default function BugHuntApp() {
         }
       }
     },
-    [fetchChallenges, fetchSummary, handleTeamApiError]
+    [fetchChallenges, fetchSummary, finishRepairs, handleTeamApiError]
   );
 
   useEffect(() => {
-    if (!token || !team?.language) return;
+    if (!token || !team?.language || roundState?.teamCompleted) return;
     fetchRoundStatus(token, true);
 
     const intervalId = setInterval(() => {
@@ -483,7 +513,7 @@ export default function BugHuntApp() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onFocus);
     };
-  }, [token, team?.language, fetchRoundStatus]);
+  }, [token, team?.language, roundState?.teamCompleted, fetchRoundStatus]);
 
   const activeRoundNo = roundState?.status === 'running' ? roundState.roundNo : null;
   useEffect(() => {
@@ -631,6 +661,91 @@ export default function BugHuntApp() {
     return () => clearInterval(id);
   }, [cooldownDeadline]);
 
+  // Resume polling any pending submission receipt across refresh/disconnect
+  const pollVerdict = useCallback(
+    (tok, submissionId, roundNo) => {
+      if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
+
+      let failedPolls = 0;
+      const step = async () => {
+        try {
+          const verdict = await teamApi.submission(tok, submissionId);
+          if (sessionRef.current !== tok || pendingSubmission.current?.submissionId !== submissionId) return;
+          failedPolls = 0;
+          setActiveVerdict(verdict);
+
+          if (verdict.status === 'queued' || verdict.status === 'running') {
+            verdictPollTimerRef.current = setTimeout(step, 1200 + Math.random() * 600);
+            return;
+          }
+
+          pendingSubmission.current = null;
+          setSubmitting(false);
+          try {
+            localStorage.removeItem(PENDING_SUB_KEY);
+          } catch {}
+
+          if (verdict.status === 'accepted') {
+            setChallenges(list => list.map(question => question.id === verdict.challengeId
+              ? { ...question, status: 'solved' } : question));
+            setCheerCount((c) => c + 1);
+            setMascotText('Nice fix! That room is humming again.');
+            setNotice(
+              verdict.pointsAwarded
+                ? `Accepted! +${verdict.pointsAwarded} points awarded.`
+                : 'Accepted!'
+            );
+            await Promise.allSettled([fetchChallenges(tok, roundNo), fetchSummary(tok), fetchLeaderboard(tok)]);
+          } else if (verdict.status === 'internal_error') {
+            setNotice('Judging was temporarily unavailable. Your code is saved, and organizers can retry this receipt. No wrong-attempt penalty was applied.');
+            showPopup('The judge is unavailable. Your submission is saved.');
+          } else {
+            showPopup(`Verdict: ${verdict.status.replace('_', ' ')}. Check your code and try again.`);
+            await fetchSummary(tok);
+          }
+
+          if (verdict.challengeId) {
+            try {
+              const history = await teamApi.submissionsForChallenge(tok, verdict.challengeId);
+              if (Array.isArray(history)) setRecentVerdicts(history);
+            } catch {}
+          }
+        } catch (err) {
+          if (sessionRef.current !== tok || pendingSubmission.current?.submissionId !== submissionId) return;
+          const handled = await handleTeamApiError(err, tok);
+          if (!handled && sessionRef.current === tok) {
+            const delay = Math.min(8000, 1500 * 2 ** failedPolls);
+            failedPolls = Math.min(3, failedPolls + 1);
+            verdictPollTimerRef.current = setTimeout(step, delay + Math.random() * 500);
+          } else {
+            pendingSubmission.current = null;
+            setSubmitting(false);
+            setActiveVerdict(null);
+          }
+        }
+      };
+
+      step();
+    },
+    [fetchChallenges, fetchLeaderboard, fetchSummary, handleTeamApiError, showPopup]
+  );
+
+  useEffect(() => {
+    // Restore the receipt before the first challenge list chooses a question.
+    if (!token || pendingSubmission.current) return;
+    try {
+      const raw = localStorage.getItem(PENDING_SUB_KEY);
+      if (!raw) return;
+      const pending = JSON.parse(raw);
+      if (pending?.sessionKey === token && pending.submissionId && (pending.roundNo || roundState?.roundNo)) {
+        pendingSubmission.current = pending;
+        setSubmitting(true);
+        setActiveVerdict({ id: pending.submissionId, challengeId: pending.challengeId, status: 'queued' });
+        pollVerdict(token, pending.submissionId, pending.roundNo ?? roundState.roundNo);
+      }
+    } catch {}
+  }, [token, roundState?.roundNo, pollVerdict]);
+
   // Load challenge detail + draft + submission history when active challenge changes
   const activeChallengeId = curChallenge?.id;
   const activeLang = team?.language;
@@ -641,22 +756,25 @@ export default function BugHuntApp() {
 
     (async () => {
       setLoadingDetail(true);
+      setSelectedDetail(null);
+      setRecentVerdicts([]);
+      setCodeValue('');
       setNotice('');
       setDraftStatus('');
-      setActiveVerdict(null);
+      setActiveVerdict(previous => previous?.challengeId === activeChallengeId ? previous : null);
       try {
         const detail = await teamApi.challengeDetail(token, activeChallengeId);
         if (cancelled) return;
-        setSelectedDetail(detail);
-
         const starter =
           detail?.languages?.find((l) => l.language === activeLang)?.buggyCode ?? '';
 
         let loadedCode = starter;
+        let lockedDraft = null;
         try {
           const draft = await teamApi.getDraft(token, activeChallengeId, activeLang);
           if (!cancelled && typeof draft?.code === 'string') {
             loadedCode = draft.code;
+            if (draft.submissionId) lockedDraft = draft;
           }
         } catch (err) {
           if (err instanceof ApiError && err.status === 404) {
@@ -675,7 +793,18 @@ export default function BugHuntApp() {
         }
 
         if (cancelled) return;
-        setCodeValue(loadedCode);
+        setSelectedDetail(lockedDraft?.status === 'accepted' ? { ...detail, status: 'solved' } : detail);
+        const pending = pendingSubmission.current;
+        setCodeValue(!lockedDraft && pending?.challengeId === activeChallengeId ? pending.code : loadedCode);
+        if (!pending && ['queued', 'running'].includes(lockedDraft?.status)) {
+          // The server may have received Submit just before the browser lost the receipt.
+          const restored = { ...lockedDraft, challengeId: activeChallengeId, roundNo: roundState.roundNo, sessionKey: token };
+          pendingSubmission.current = restored;
+          try { localStorage.setItem(PENDING_SUB_KEY, JSON.stringify(restored)); } catch {}
+          setSubmitting(true);
+          setActiveVerdict({ id: restored.submissionId, challengeId: activeChallengeId, status: restored.status });
+          pollVerdict(token, restored.submissionId, restored.roundNo);
+        }
 
         try {
           const history = await teamApi.submissionsForChallenge(token, activeChallengeId);
@@ -696,84 +825,7 @@ export default function BugHuntApp() {
     return () => {
       cancelled = true;
     };
-  }, [token, activeChallengeId, activeLang, screen, team?.id, handleTeamApiError]);
-
-  // Resume polling any pending submission receipt across refresh/disconnect
-  const pollVerdict = useCallback(
-    (tok, submissionId) => {
-      if (verdictPollTimerRef.current) clearTimeout(verdictPollTimerRef.current);
-
-      let failedPolls = 0;
-      const step = async () => {
-        try {
-          const verdict = await teamApi.submission(tok, submissionId);
-          if (sessionRef.current !== tok) return;
-          failedPolls = 0;
-          setActiveVerdict(verdict);
-
-          if (verdict.status === 'queued' || verdict.status === 'running') {
-            verdictPollTimerRef.current = setTimeout(step, 1200 + Math.random() * 600);
-            return;
-          }
-
-          setSubmitting(false);
-          try {
-            localStorage.removeItem(PENDING_SUB_KEY);
-          } catch {}
-
-          if (verdict.status === 'accepted') {
-            setCheerCount((c) => c + 1);
-            setMascotText('Nice fix! That room is humming again.');
-            setNotice(
-              verdict.pointsAwarded
-                ? `Accepted! +${verdict.pointsAwarded} points awarded.`
-                : 'Accepted!'
-            );
-            await Promise.allSettled([fetchChallenges(tok, roundState?.roundNo), fetchSummary(tok), fetchLeaderboard(tok)]);
-          } else if (verdict.status === 'internal_error') {
-            setNotice('Judging was temporarily unavailable. Your code is saved, and organizers can retry this receipt. No wrong-attempt penalty was applied.');
-            showPopup('The judge is unavailable. Your submission is saved.');
-          } else {
-            await fetchSummary(tok);
-            showPopup(`Verdict: ${verdict.status.replace('_', ' ')}. Check your code and try again.`);
-          }
-
-          if (verdict.challengeId) {
-            try {
-              const history = await teamApi.submissionsForChallenge(tok, verdict.challengeId);
-              if (Array.isArray(history)) setRecentVerdicts(history);
-            } catch {}
-          }
-        } catch (err) {
-          const handled = await handleTeamApiError(err, tok);
-          if (!handled && sessionRef.current === tok) {
-            const delay = Math.min(8000, 1500 * 2 ** failedPolls);
-            failedPolls = Math.min(3, failedPolls + 1);
-            verdictPollTimerRef.current = setTimeout(step, delay + Math.random() * 500);
-          } else {
-            setSubmitting(false);
-          }
-        }
-      };
-
-      step();
-    },
-    [fetchChallenges, fetchLeaderboard, fetchSummary, handleTeamApiError, roundState?.roundNo, showPopup]
-  );
-
-  useEffect(() => {
-    if (!token) return;
-    try {
-      const raw = localStorage.getItem(PENDING_SUB_KEY);
-      if (!raw) return;
-      const pending = JSON.parse(raw);
-      if (pending?.sessionKey === token && pending.submissionId) {
-        setSubmitting(true);
-        setActiveVerdict({ id: pending.submissionId, status: 'queued' });
-        pollVerdict(token, pending.submissionId);
-      }
-    } catch {}
-  }, [token, pollVerdict]);
+  }, [token, activeChallengeId, activeLang, screen, team?.id, handleTeamApiError, roundState?.roundNo, pollVerdict, reloadAnswer]);
 
   // Handlers
   async function handleTeamLogin(teamNameInput, accessCodeInput) {
@@ -818,7 +870,7 @@ export default function BugHuntApp() {
   }
 
   function handleSelectTab(nextId) {
-    if (tabSwitchRef.current.length || (nextId === 's-waiting' && waitingLocked)) return;
+    if (controlsLocked || tabSwitchRef.current.length || (nextId === 's-waiting' && waitingLocked)) return;
     if (nextId === 's-login' && token && team) {
       return;
     }
@@ -859,6 +911,7 @@ export default function BugHuntApp() {
   }
 
   function handleChangeCode(nextCode) {
+    if (!canEdit || pendingSubmission.current) return;
     setCodeValue(nextCode);
     if (!token || !curChallenge || !team?.language) return;
 
@@ -871,51 +924,70 @@ export default function BugHuntApp() {
     } catch {}
 
     setDraftStatus('Saving…');
-    if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
+    clearTimeout(draftSaveTimers.current.get(draftKey));
     const challengeId = curChallenge.id;
     const lang = team.language;
 
-    draftSaveTimerRef.current = setTimeout(async () => {
+    draftSaveTimers.current.set(draftKey, setTimeout(async () => {
+      draftSaveTimers.current.delete(draftKey);
+      const writes = draftWrites.current;
+      const write = (writes.get(draftKey) ?? Promise.resolve())
+        .catch(() => {})
+        .then(() => teamApi.saveDraft(token, challengeId, lang, nextCode));
+      writes.set(draftKey, write);
       try {
-        await teamApi.saveDraft(token, challengeId, lang, nextCode);
+        await write;
         setDraftStatus('Saved');
       } catch (err) {
+        if (err instanceof ApiError && err.code === 'answer_locked') return;
         const handled = await handleTeamApiError(err, token);
         if (!handled) {
           setDraftStatus('Saved locally');
         }
+      } finally {
+        if (writes.get(draftKey) === write) writes.delete(draftKey);
       }
-    }, 600);
+    }, 600));
   }
 
   async function handleResetCode() {
-    if (!token || !curChallenge || !team?.language) return;
-    if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
-
-    const starter =
-      selectedDetail?.languages?.find((l) => l.language === team.language)?.buggyCode ?? '';
-
+    if (!canEdit || pendingSubmission.current || !token || !curChallenge || !team?.language) return;
+    const { id } = curChallenge;
+    const lang = team.language;
+    const draftKey = `${token}:${id}:${lang}`;
+    const starter = currentDetail.languages?.find(item => item.language === lang)?.buggyCode ?? '';
+    setResetting(true);
+    clearTimeout(draftSaveTimers.current.get(draftKey));
+    draftSaveTimers.current.delete(draftKey);
     try {
-      await teamApi.deleteDraft(token, curChallenge.id, team.language);
+      // Finish any in-flight autosave before deleting so it cannot restore the old draft.
+      await draftWrites.current.get(draftKey)?.catch(() => {});
+      if (sessionRef.current !== token) return;
+      await teamApi.deleteDraft(token, id, lang);
+      if (sessionRef.current !== token) return;
+      try {
+        const drafts = JSON.parse(localStorage.getItem(LOCAL_DRAFTS_KEY) || '{}');
+        delete drafts[draftKey];
+        localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(drafts));
+      } catch {}
       setCodeValue(starter);
       setDraftStatus('Reset to starter');
+      setActiveVerdict(null);
       setNotice('');
-      try {
-        const raw = localStorage.getItem(LOCAL_DRAFTS_KEY);
-        const map = raw ? JSON.parse(raw) : {};
-        delete map[`${token}:${curChallenge.id}:${team.language}`];
-        localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(map));
-      } catch {}
+      setPopup(null);
     } catch (err) {
-      const handled = await handleTeamApiError(err, token);
-      if (!handled) {
+      if (sessionRef.current === token && !await handleTeamApiError(err, token)) {
+        setDraftStatus('');
         showPopup(err?.message || 'Could not reset draft.');
       }
+    } finally {
+      setResetting(false);
     }
   }
 
   async function handleSubmit() {
-    if (!token || !curChallenge || !team?.language || submitting || cooldownSeconds > 0 || tabSwitchRef.current.length) return;
+    if (!canEdit || pendingSubmission.current || !token || !curChallenge || !team?.language ||
+        cooldownSeconds > 0 || tabSwitchRef.current.length) return;
     if (roundState?.status !== 'running') {
       showPopup('Submissions are closed. Checking the current round…');
       void fetchRoundStatus(token, true);
@@ -950,23 +1022,24 @@ export default function BugHuntApp() {
       } catch {}
     }
 
+    pendingSubmission.current = { ...payload, sessionKey: token, roundNo: roundState.roundNo };
     setSubmitting(true);
+    setPopup(null);
     setNotice('');
     setActiveVerdict({ id: 'pending', challengeId: payload.challengeId, status: 'sending' });
 
     try {
       const receipt = await teamApi.submit(token, payload);
       if (sessionRef.current !== token) return;
+      pendingSubmission.current.submissionId = receipt.submissionId;
       try {
-        localStorage.setItem(
-          PENDING_SUB_KEY,
-          JSON.stringify({ ...payload, sessionKey: token, submissionId: receipt.submissionId })
-        );
+        localStorage.setItem(PENDING_SUB_KEY, JSON.stringify(pendingSubmission.current));
       } catch {}
       setActiveVerdict({ id: receipt.submissionId, challengeId: payload.challengeId, status: receipt.status || 'queued' });
-      pollVerdict(token, receipt.submissionId);
+      pollVerdict(token, receipt.submissionId, roundState.roundNo);
     } catch (err) {
       if (sessionRef.current !== token) return;
+      pendingSubmission.current = null;
       setSubmitting(false);
       setActiveVerdict(null);
       if (submissionUnconfirmed(err)) {
@@ -994,14 +1067,14 @@ export default function BugHuntApp() {
     announcementKey && announcementKey !== readAnnouncementKey
   );
   const showMissionFinale = team?.language && screen === 's-waiting' && roundState?.roundNo === 2 && roundState.status === 'ended';
-  const waitingLocked = roundState?.roundNo === 2 || ['running', 'paused', 'ended'].includes(roundState?.status);
+  const waitingLocked = ['running', 'paused'].includes(roundState?.status) ||
+    (roundState?.roundNo === 2 && roundState.status === 'ended');
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="signal-app" data-palette={palette} data-zero-screen={screen}>
+    <div className="signal-app" data-palette={palette} data-zero-screen={screen === 's-launch' ? 's-waiting' : screen}>
       {(showMissionFinale || (screen !== 's-login' && screen !== 's-waiting')) &&
-        <SpaceBackdrop isGame starsOnly={showMissionFinale || screen === 's-arena'} />}
-      <ConfettiBurst burstKey={burstKey} />
+        <SpaceBackdrop isGame starsOnly={showMissionFinale || screen === 's-launch' || screen === 's-arena'} />}
 
       <div className="signal-intro" aria-hidden="true">
         <div className="signal-intro-inner">
@@ -1019,6 +1092,7 @@ export default function BugHuntApp() {
           lockedLangName={lockedLangName}
           onSignOut={handleLogout}
           signingOut={loggingOut}
+          controlsLocked={controlsLocked}
           showArena={['running', 'paused'].includes(roundState?.status)}
           showWaiting={!waitingLocked}
           announcement={announcement}
@@ -1031,7 +1105,7 @@ export default function BugHuntApp() {
             {disqualification && (
               <SignalNotice key="disqualification" kind="disqualified">{disqualification}</SignalNotice>
             )}
-            {team?.tabSwitches === 1 && !tabSwitchPending && (
+            {team?.tabSwitches === 1 && !tabSwitchPending && !roundState?.teamCompleted && (
               <SignalNotice key="warning" kind="warning">
                 If you switch tabs again during an active round, your team will be disqualified.
               </SignalNotice>
@@ -1044,12 +1118,10 @@ export default function BugHuntApp() {
               <button type="button" className="signal-primary" onClick={verifyTabSwitch}>Retry check</button>
             </section>
           ) : <AnimatePresence mode="wait">
-            {roundOneHandoff && (
-              <RoundOneComplete key="round-one-complete" signals={roundOneHandoff} onVisibilityChange={setRoundOneHandoff} />
-            )}
-            {!roundOneHandoff && showMissionFinale && <RoundTwoComplete key="round-two-complete"
+            {(screen === 's-launch' || showMissionFinale) && <RoundTwoComplete key="round-two-complete"
+              launching={screen === 's-launch'}
               rooms={roundTwoRooms.current} onViewStandings={() => handleSelectTab('s-board')} />}
-            {!roundOneHandoff && !showMissionFinale && (screen === 's-login' || screen === 's-waiting') && (
+            {!showMissionFinale && (screen === 's-login' || screen === 's-waiting') && (
               <SignalCheckIn
                 key="check-in"
                 team={team}
@@ -1063,7 +1135,7 @@ export default function BugHuntApp() {
               />
             )}
 
-            {!roundOneHandoff && screen === 's-arena' && (
+            {screen === 's-arena' && (
               <ArenaScreen
                 key="s-arena"
                 roundNo={roundState?.roundNo || 1}
@@ -1074,30 +1146,32 @@ export default function BugHuntApp() {
                 rooms={rooms}
                 currentRoomIndex={roomIndex}
                 qIdx={qIdx}
-                selectedDetail={selectedDetail}
+                selectedDetail={currentDetail}
                 loadingDetail={loadingDetail}
-                codeValue={codeValue}
+                codeValue={currentDetail ? codeValue : ''}
                 lang={team?.language || 'python'}
                 mascotText={mascotText}
                 cheerCount={cheerCount}
                 activeVerdict={activeVerdict}
                 recentVerdicts={recentVerdicts}
-                submitting={submitting}
+                isJudging={submitting}
+                resetting={resetting}
+                isSolved={solved}
                 cooldownSeconds={cooldownSeconds}
                 draftStatus={draftStatus}
                 notice={notice}
                 onSelectRoom={(ri, qi = 0) => {
+                  if (controlsLocked || pendingSubmission.current) return;
                   setRoomIndex(ri);
                   setQIdx(qi);
                 }}
-                onSelectQuestion={(qi) => setQIdx(qi)}
                 onChangeCode={handleChangeCode}
                 onResetCode={handleResetCode}
                 onSubmit={handleSubmit}
               />
             )}
 
-            {!roundOneHandoff && screen === 's-board' && (
+            {screen === 's-board' && (
               <LeaderboardScreen
                 key="s-board"
                 rows={leaderboardRows}
@@ -1118,7 +1192,7 @@ export default function BugHuntApp() {
       <div className="signal-broadcast-viewport">
         <AnimatePresence mode="wait">
           {team && hasUnreadAnnouncement && (
-            <SignalNotice key={announcementKey} kind="broadcast" onDismiss={markAnnouncementRead}>
+            <SignalNotice key={announcementKey} kind="broadcast" onDismiss={controlsLocked ? undefined : markAnnouncementRead}>
               {announcement.message}
             </SignalNotice>
           )}

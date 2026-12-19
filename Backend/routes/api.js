@@ -53,7 +53,7 @@ export function createApiRouter(game, adminOptions) {
   router.get('/challenges', requireLanguage, editor.requireRoundStarted, editor.list);
   router.get('/challenges/:id', requireLanguage, editor.requireRoundStarted, editor.loadChallenge, editor.detail);
   router.route('/drafts/:id/:language')
-    .all(requireLanguage, editor.requireRoundStarted, editor.loadChallenge, editor.requireDraftLanguage)
+    .all(requireLanguage, editor.requireRoundStarted, editor.loadChallenge, editor.requireDraftAccess)
     .get(editor.readDraft)
     .put(editor.saveDraft)
     .delete(editor.deleteDraft);

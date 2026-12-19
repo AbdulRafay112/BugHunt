@@ -41,8 +41,15 @@ export const SHIP_STATIONS = [
   { x: 275, y: 150, color: '#7cf0b5' },
 ];
 
+export function isQuestionSolved(challenge) {
+  return challenge?.status === 'solved' || challenge?.status === 'accepted';
+}
+
 export function buildRoomsFromChallenges(challenges = [], roundNo = 1) {
-  const sorted = [...challenges].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  // Round 1 arrives in the team's assigned order. Capture it before grouping by room.
+  const sorted = roundNo === 2
+    ? [...challenges].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    : challenges.map((challenge, bankIndex) => ({ ...challenge, bankIndex }));
   const map = new Map();
 
   for (const ch of sorted) {
@@ -66,7 +73,7 @@ export function buildRoomsFromChallenges(challenges = [], roundNo = 1) {
   return Array.from(map.values()).map((room, idx) => {
     const allSolved =
       room.challenges.length > 0 &&
-      room.challenges.every((c) => c.status === 'solved' || c.status === 'accepted');
+      room.challenges.every(isQuestionSolved);
     return {
       ...room,
       index: idx,
@@ -74,6 +81,14 @@ export function buildRoomsFromChallenges(challenges = [], roundNo = 1) {
       locked: room.challenges.every(challenge => challenge.status === 'locked'),
     };
   });
+}
+
+export function buildQuestionBank(rooms, roundNo = 1) {
+  const slots = rooms.flatMap((room, roomIndex) =>
+    room.challenges.map((challenge, questionIndex) => ({ challenge, roomIndex, questionIndex }))
+  );
+  if (roundNo === 1) slots.sort((a, b) => a.challenge.bankIndex - b.challenge.bankIndex);
+  return slots.map((question, index) => ({ ...question, number: index + 1 }));
 }
 
 export const fmtTime = (seconds) => {

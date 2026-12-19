@@ -2,47 +2,58 @@
 
 import { useEffect, useRef } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { createCourierScene } from '@/lib/courier-scene';
-import { resolveSystemId } from './CourierPanel';
+import { courierParts, createCourierScene, syncCourier } from '@/lib/courier-scene';
 
-export default function RoundTwoComplete({ rooms, onViewStandings }) {
+export default function RoundTwoComplete({ rooms, launching, onViewStandings }) {
   const heading = useRef(null);
   const sky = useRef(null);
   const ship = useRef(null);
   const reduceMotion = useReducedMotion();
   const cleared = rooms.filter(room => room.cleared).length;
-  const escaped = rooms.length > 0 && cleared === rooms.length;
+  const standings = useRef(onViewStandings);
+
+  useEffect(() => {
+    standings.current = onViewStandings;
+  }, [onViewStandings]);
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
-    const scene = createCourierScene(sky.current, ship.current, undefined, { diagnostics: false });
-    const systems = rooms.map((room, index) => resolveSystemId(room.systemName ?? room.name, index));
-    for (const system of new Set(systems)) {
-      if (rooms.every((room, index) => systems[index] !== system || room.cleared)) scene?.repair(system, false);
+    const showBoard = () => standings.current();
+    const scene = createCourierScene(sky.current, ship.current, showBoard, { diagnostics: false });
+    syncCourier(scene, rooms);
+    if (launching) {
+      // Start from the last confirmed model so the final part visibly locks into place.
+      for (const { id } of courierParts) scene?.repair(id, 1);
+      scene?.launch();
     }
-    const launchTimer = escaped && !reduceMotion ? setTimeout(() => scene?.launch(true), 2200) : null;
+    // A hidden tab can suspend the renderer before its departure callback.
+    const fallback = launching ? setTimeout(showBoard, scene ? 5000 : 800) : null;
     return () => {
-      clearTimeout(launchTimer);
+      clearTimeout(fallback);
       scene?.destroy();
     };
-  }, [rooms, escaped, reduceMotion]);
+  }, [rooms, launching]);
 
   return (
-    <motion.section className="mission-finale" aria-labelledby="mission-finale-title"
+    <motion.section className="mission-finale" data-launching={launching} aria-labelledby="mission-finale-title"
       initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div className="mission-finale-view" aria-hidden="true"
-        initial={reduceMotion ? false : { clipPath: 'inset(48% 0 round 12px)' }}
+        initial={reduceMotion || launching ? false : { clipPath: 'inset(48% 0 round 12px)' }}
         animate={{ clipPath: 'inset(0% 0 round 12px)' }} transition={{ duration: reduceMotion ? 0 : 1.05, ease: 'easeOut' }}>
         <canvas ref={sky} /><canvas ref={ship} className="mission-finale-ship" />
       </motion.div>
       <motion.div className="mission-finale-report" initial={reduceMotion ? false : { opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }} transition={{ delay: reduceMotion ? 0 : .55 }}>
         <p className="signal-eyebrow">Round 2 complete</p>
-        <h2 id="mission-finale-title" ref={heading} tabIndex={-1}>{escaped ? 'The way home is open.' : 'Mission debrief.'}</h2>
-        {rooms.length > 0 && <p>{escaped
-          ? 'The courier has power, a heading, and everyone aboard. Mission Control, we’re coming home.'
-          : `Your crew restored ${cleared} of ${rooms.length} sectors. The courier stays in position with its beacon on. Mission Control has the coordinates and is sending a recovery crew.`}</p>}
-        <button type="button" className="signal-primary" onClick={onViewStandings}>View final standings</button>
+        <h2 id="mission-finale-title" ref={heading} tabIndex={-1}>{launching ? 'All systems online.' : 'Mission debrief.'}</h2>
+        {launching ? (
+          <p role="status">10/10 repairs complete. Engines starting. Opening the leaderboard…</p>
+        ) : (
+          <>
+            {rooms.length > 0 && <p>Your crew restored {cleared} of {rooms.length} sectors. Mission Control is sending a recovery crew.</p>}
+            <button type="button" className="signal-primary" onClick={onViewStandings}>View final standings</button>
+          </>
+        )}
       </motion.div>
     </motion.section>
   );

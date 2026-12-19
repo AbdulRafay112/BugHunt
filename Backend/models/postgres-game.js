@@ -4,6 +4,7 @@ import { languages } from '../fixtures.js';
 import { transaction } from '../postgres.js';
 import { hashCode, tokenHash, verifyCode } from './credentials.js';
 import { createRoundControls, prepareRounds } from './rounds.js';
+import { teamFinishedRepairs } from './competition-rules.js';
 import { createTeamRecovery, prepareTeamRecovery } from './team-recovery.js';
 import { createOrganizers, prepareOrganizers } from './organizers.js';
 import { createAdminOperations } from './admin-operations.js';
@@ -113,6 +114,7 @@ export async function createPostgresGame(pool) {
       await client.query('SELECT id FROM bughunt_round ORDER BY id FOR SHARE');
       const state = await rounds.currentRound(client);
       if (state.roundNo !== roundNo || state.status !== 'running') return 'inactive';
+      if (roundNo === 2 && teamFinishedRepairs(challenges, await solvedChallenges(team, client))) return 'inactive';
       const { rowCount } = await client.query(
         'SELECT 1 FROM bughunt_tab_switch WHERE team_id = $1 AND cleared_at IS NULL', [team.id]);
       const strike = rowCount + 1;
@@ -138,8 +140,8 @@ export async function createPostgresGame(pool) {
     return 'selected';
   }
 
-  async function solvedChallenges(team) {
-    const { rows } = await pool.query('SELECT challenge_id FROM bughunt_solve WHERE team_id = $1', [team.id]);
+  async function solvedChallenges(team, client = pool) {
+    const { rows } = await client.query('SELECT challenge_id FROM bughunt_solve WHERE team_id = $1', [team.id]);
     return new Set(rows.map(row => row.challenge_id));
   }
 
@@ -147,6 +149,17 @@ export async function createPostgresGame(pool) {
     const { rows: [attempt] } = await pool.query(
       'SELECT id, status FROM bughunt_submission WHERE team_id = $1 AND retry_key = $2', [team.id, key]);
     return attempt;
+  }
+
+  // The actual submission takes precedence over a delayed autosave.
+  async function lockedAnswer(team, challengeId, client = pool) {
+    const { rows: [answer] } = await client.query(`
+      SELECT a.id, a.status, a.code FROM bughunt_submission a
+      LEFT JOIN bughunt_solve s ON s.team_id = a.team_id AND s.challenge_id = a.challenge_id
+      WHERE a.team_id = $1 AND a.challenge_id = $2
+        AND (s.submission_id = a.id OR (s.submission_id IS NULL AND a.status IN ('queued', 'running')))
+      ORDER BY a.id DESC LIMIT 1`, [team.id, challengeId]);
+    return answer;
   }
 
   function queueSubmission(team, challenge, code, retryKey) {
@@ -167,7 +180,11 @@ export async function createPostgresGame(pool) {
           FROM bughunt_submission WHERE team_id = $1
         ) last WHERE r.id = $2`, [team.id, challenge.roundId]);
       if (!state?.active) return { ended: true };
+      if (challenge.roundId === 2 && teamFinishedRepairs(challenges, await solvedChallenges(team, client))) {
+        return { ended: true };
+      }
       if (state.delay > 0) return { retryAfterSeconds: state.delay };
+      if (await lockedAnswer(team, challenge.id, client)) return { locked: true };
       const { rows: [attempt] } = await client.query(`
         INSERT INTO bughunt_submission (team_id, challenge_id, language, code, retry_key, total_tests, submitted_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, status`,
@@ -233,7 +250,7 @@ export async function createPostgresGame(pool) {
       ON CONFLICT (team_id, challenge_id) DO UPDATE SET code = excluded.code`, [team.id, id, code]),
     deleteDraft: (team, id) => pool.query(
       'DELETE FROM bughunt_draft WHERE team_id = $1 AND challenge_id = $2', [team.id, id]),
-    findRetry, queueSubmission,
+    findRetry, queueSubmission, lockedAnswer,
     async findSubmission(team, id) {
       if (!/^[1-9]\d{0,9}$/.test(id) || Number(id) > 2147483647) return;
       const { rows: [attempt] } = await pool.query(`

@@ -23,6 +23,7 @@ export default function TopBar({
   lockedLangName,
   onSignOut,
   signingOut,
+  controlsLocked = false,
   showArena,
   showWaiting,
   announcement,
@@ -64,6 +65,7 @@ export default function TopBar({
               key={id}
               id={`t-${id.slice(2)}`}
               type="button"
+              disabled={controlsLocked}
               aria-current={activeScreen === id ? 'page' : undefined}
               onClick={() => onSelectTab(id)}
             >
@@ -80,6 +82,7 @@ export default function TopBar({
             <button
               type="button"
               id="announcementBellBtn"
+              disabled={controlsLocked}
               className={`signal-bell-btn ${hasUnreadAnnouncement ? 'unread' : ''}`}
               aria-label={
                 hasUnreadAnnouncement
@@ -137,6 +140,7 @@ export default function TopBar({
                           <button
                             type="button"
                             className="signal-bell-read-btn"
+                            disabled={controlsLocked}
                             onClick={() => {
                               onMarkAnnouncementRead?.();
                             }}
@@ -168,7 +172,7 @@ export default function TopBar({
             className="signal-sign-out"
             type="button"
             onClick={onSignOut}
-            disabled={signingOut}
+            disabled={signingOut || controlsLocked}
           >
             {signingOut ? 'Signing out…' : 'Sign out'}
           </button>

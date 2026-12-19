@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 
 export const roundMinutes = { 1: 60, 2: 75 };
+const repairCount = 10;
+
+export function teamFinishedRepairs(challenges, solved) {
+  const repairs = challenges.filter(challenge => challenge.roundId === 2);
+  return repairs.length === repairCount && repairs.every(challenge => solved.has(challenge.id));
+}
 
 export function roundOneOrder(challenges, teamId) {
   return challenges.map(challenge => ({
@@ -25,7 +31,7 @@ export function validateRuleBookBank(challenges) {
   const distribution = [['easy', 10, 1], ['medium', 5, 3], ['hard', 5, 5]];
   const correctRoundOne = roundOne.length === 20 && distribution.every(([difficulty, count, points]) =>
     roundOne.filter(challenge => challenge.difficulty === difficulty && challenge.points === points).length === count);
-  if (!correctRoundOne || roundTwo.length !== 10 || roundTwo.some(challenge => challenge.points !== 5)) {
+  if (!correctRoundOne || roundTwo.length !== repairCount || roundTwo.some(challenge => challenge.points !== 5)) {
     throw new Error('Rule-book roster needs 10 easy × 1, 5 medium × 3, 5 hard × 5 in Round 1 and 10 × 5 in Round 2.');
   }
 }

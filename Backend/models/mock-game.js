@@ -119,16 +119,22 @@ export function createMockGame({ now, judgeDelayMs }) {
     return Math.max(0, Math.ceil((COOLDOWN_MS - (now() - team.lastSubmittedAt)) / 1000));
   }
 
+  function lockedAnswer(team, challengeId) {
+    return team.attempts.find(attempt => attempt.challengeId === challengeId &&
+      ['queued', 'running', 'accepted'].includes(attempt.status));
+  }
+
   function queueSubmission(team, challenge, code, idempotencyKey) {
     const previous = team.retries.get(idempotencyKey);
     if (previous) return { attempt: previous, duplicate: true };
     const retryAfterSeconds = cooldownSeconds(team);
     if (retryAfterSeconds > 0) return { retryAfterSeconds };
+    if (lockedAnswer(team, challenge.id)) return { locked: true };
     const receivedAt = now();
     const challengeId = challenge.id;
     team.lastSubmittedAt = receivedAt;
     const attempt = {
-      id: nextId++, challengeId, status: 'queued', passedTests: 0, totalTests: 3,
+      id: nextId++, challengeId, code, status: 'queued', passedTests: 0, totalTests: 3,
       message: null, pointsAwarded: 0, submittedAt: timestamp(receivedAt),
     };
     team.attempts.push(attempt);
@@ -168,6 +174,6 @@ export function createMockGame({ now, judgeDelayMs }) {
     findSubmission: (team, id) => team.attempts.find(attempt => String(attempt.id) === id),
     submissionHistory: (team, challengeId) =>
       team.attempts.filter(attempt => attempt.challengeId === challengeId).reverse(),
-    queueSubmission,
+    queueSubmission, lockedAnswer,
   };
 }

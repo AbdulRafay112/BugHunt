@@ -1,10 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { LANGUAGES, LANGUAGE_MAP, fmtTime } from '@/lib/gameData';
 import SignalTransmission from './SignalTransmission';
-import CapsuleViewport from './CapsuleViewport';
 
 const steps = ['01 Sign in', '02 Language', '03 Standby'];
 const transmissions = [
@@ -16,17 +15,21 @@ const transmissions = [
 export default function SignalCheckIn({
   team, restoring, round, roundError, remaining, onLogin, onLockLanguage, onEnterArena,
 }) {
-  const reduceMotion = useReducedMotion();
   const step = !team ? 0 : team.language ? 2 : 1;
 
-  const roundNo = round?.roundNo ?? 1;
+  const betweenRounds = round?.status === 'intermission' ||
+    (round?.roundNo === 2 && round.status === 'scheduled') ||
+    (round?.roundNo === 1 && round.status === 'ended');
+  const roundNo = betweenRounds ? 2 : round?.roundNo ?? 1;
   const running = round?.status === 'running';
   const intermission = round?.status === 'intermission';
-  const finished = roundNo === 2 && round?.status === 'ended';
+  const finished = round?.roundNo === 2 && round?.status === 'ended';
 
   const [channel, title, accent, copy] =
     step === 2 && running
       ? [`Round ${roundNo} online`, 'Signal', 'found.', 'Diagnostics are ready. Your crew has clearance to begin.']
+      : step === 2 && betweenRounds
+      ? ['Round 1 complete', 'Courier', 'in range.', 'Your crew has located the ship. In Round 2, each correct submission repairs part of the courier.']
       : transmissions[step];
 
   const [language, setLanguage] = useState('');
@@ -36,7 +39,7 @@ export default function SignalCheckIn({
   const stepHeading = useRef(null);
   const previousStep = useRef(step);
 
-  const status = roundError ? 'Reconnecting' : {
+  const status = roundError ? 'Reconnecting' : betweenRounds && !intermission ? 'Standby' : {
     running: 'Round open', paused: 'Paused', intermission: 'Intermission', ended: 'Complete',
   }[round?.status] ?? (round ? 'Standby' : 'Checking round status');
 
@@ -69,43 +72,6 @@ export default function SignalCheckIn({
     }
   }
 
-  // Dedicated Intermission Break Screen matching aoun_html.zip
-  if (step === 2 && intermission) {
-    return (
-      <motion.section
-        className="signal-break-card"
-        aria-label="Round 1 to Round 2 intermission"
-        initial={{ opacity: 0, x: reduceMotion ? 0 : 36 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ duration: reduceMotion ? 0 : 0.45, ease: 'easeOut' }}
-      >
-        <p className="signal-eyebrow" style={{ justifyContent: 'center' }}>Intermission</p>
-        <h2>The courier is in sight.</h2>
-        <p className="signal-support" style={{ maxWidth: 460, marginInline: 'auto' }}>
-          The capsule is following the emergency beacon. Through the glass, you can just make out the hull. Mission Control will clear you to dock when Round 2 opens.
-        </p>
-
-        <CapsuleViewport phase="approach" />
-
-        <div className="signal-break-clock" role="timer" aria-label="Break time remaining">
-          <span>{fmtTime(remaining)}</span>
-          <small>EVENT BREAK</small>
-        </div>
-
-        <details className="signal-intel" open>
-          <summary>Round 2 briefing</summary>
-          <p>Mission Control has the courier in range. In Core Meltdown, use the repair link to fix 10 object-oriented failures and bring the ship back online. You have 75 minutes. Each accepted fix unlocks the next sector and earns 5 marks.</p>
-        </details>
-
-        <dl className="signal-telemetry">
-          <div><dt>Team</dt><dd>{team.name}</dd></div>
-          <div><dt>Language</dt><dd>{LANGUAGE_MAP[team.language]?.name ?? team.language}</dd></div>
-          <div><dt>Status</dt><dd>Standing by for Round 2</dd></div>
-        </dl>
-      </motion.section>
-    );
-  }
-
   const failureMessage = failure?.step === step ? failure.message : '';
   const heading =
     step === 0
@@ -125,7 +91,7 @@ export default function SignalCheckIn({
       className="signal-check-in"
       data-check-in-step={step}
       data-launch={running ? 'true' : 'false'}
-      aria-label="Team check-in"
+      aria-label={step === 2 ? 'Waiting room' : 'Team check-in'}
     >
       <SignalTransmission
         channel={channel} title={title} accent={accent} copy={copy} signalKey={step}
@@ -212,19 +178,28 @@ export default function SignalCheckIn({
                   ? 'Your team’s competition rounds have ended.'
                   : running
                   ? `Round ${roundNo} is active. Enter the Arena to begin.`
+                  : betweenRounds
+                  ? 'Stay here. The arena will open automatically when the organizers start Round 2.'
                   : 'You’re cleared to enter. Mission control will open the round for every team at the same time.'}
               </p>
-              <div className="signal-bay">
+              {intermission && round.intermissionEndsAt ? (
+                <div className="signal-break-clock" role="timer" aria-label="Break time remaining">
+                  <span>{fmtTime(remaining)}</span>
+                  <small>BREAK REMAINING</small>
+                </div>
+              ) : <div className="signal-bay">
                 <span key={scan} className="signal-bay-scan" aria-hidden="true" />
                 <span className="signal-bay-beacon" aria-hidden="true">✦</span>
                 <span>{running ? 'Launch bay open' : 'Crew cleared · Launch bay sealed'}</span>
                 <button className="signal-replay-scan" type="button" onClick={() => setScan(value => value + 1)}>
                   Replay scan
                 </button>
-              </div>
+              </div>}
               <details className="signal-intel">
-                <summary>Incoming mission briefing</summary>
-                <p>Your crew is drifting in an emergency capsule. In Hull Breach Triage, debug 20 signal fragments in 60 minutes to locate the courier and recover its diagnostics. In Core Meltdown, you’ll get 75 minutes to repair the ship. Each round is worth 50 marks. Fewer wrong attempts wins a points tie.</p>
+                <summary>{betweenRounds ? 'Round 2 briefing' : 'Incoming mission briefing'}</summary>
+                {betweenRounds ? (
+                  <p>In Core Meltdown, debug the ship's systems in 75 minutes. Each accepted repair brings the courier closer to full power.</p>
+                ) : <p>Your crew is drifting in an emergency capsule. In Hull Breach Triage, debug 20 signal fragments in 60 minutes to locate the courier and recover its diagnostics. In Core Meltdown, you’ll get 75 minutes to repair the ship. Each round is worth 50 marks. Fewer wrong attempts wins a points tie.</p>}
               </details>
               <dl className="signal-telemetry">
                 <div><dt>Team</dt><dd>{team.name}</dd></div>

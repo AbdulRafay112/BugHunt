@@ -3,6 +3,41 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { createApp } from './app.js';
 
+test('ten distinct Round 2 repairs finish only the team that solved them', async t => {
+  const repairs = Array.from({ length: 10 }, (_, i) => ({ id: i + 21, roundId: 2 }));
+  const scores = {
+    finished: new Set(repairs.map(item => item.id)),
+    playing: new Set([1, 2, ...repairs.slice(0, 9).map(item => item.id)]),
+  };
+  const clock = { roundNo: 2, status: 'running' };
+  const game = {
+    challenges: [{ id: 1, roundId: 1 }, ...repairs],
+    teamForToken: token => ({ id: token, language: 'python' }),
+    solvedChallenges: team => scores[team.id],
+    currentRound: () => clock,
+    findRetry: (_team, key) => key === 'original' ? { id: 41, status: 'accepted' } : null,
+    queueSubmission: () => ({ attempt: { id: 42, status: 'queued' } }),
+  };
+  const server = createApp({ game }).listen(0, '127.0.0.1');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, 'listening');
+  const request = (team, key) => fetch(
+    `http://127.0.0.1:${server.address().port}/api/${key ? 'submissions' : 'rounds/current'}`, {
+      method: key ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${team}`, 'Content-Type': 'application/json' },
+      body: key && JSON.stringify({ challengeId: 30, language: 'python', code: 'print(1)', idempotencyKey: key }),
+    });
+  assert.deepEqual(await (await request('finished')).json(), { roundNo: 2, status: 'ended', teamCompleted: true });
+  assert.equal((await request('finished', 'late')).status, 403);
+  assert.equal((await (await request('finished', 'original')).json()).submissionId, 41);
+  assert.equal((await request('playing', 'last')).status, 202);
+  assert.equal((await (await request('playing')).json()).status, 'running');
+  assert.equal(clock.status, 'running');
+  clock.status = 'paused';
+  assert.equal((await (await request('finished')).json()).teamCompleted, true);
+  assert.equal((await (await request('playing')).json()).status, 'paused');
+});
+
 test('team login validates input and throttles repeat failures for a normalized team name', async t => {
   const server = createApp().listen(0, '127.0.0.1');
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -125,15 +160,23 @@ test('teams select a language before entering and can only use their own drafts 
   assert.equal((await request('/challenges/12', { token })).data.status, 'solved');
 
   time += 8000;
-  assert.equal((await submit('wrong-answer', { code: 'print(a - b)' })).status, 202);
+  assert.equal((await submit('changed-answer', { code: 'print(a - b)' })).data.error.code, 'answer_locked');
+  assert.equal((await request(draft, { token })).data.code, code);
+  assert.equal((await request(draft, { method: 'PUT', token, body: { code: 'print(0)' } })).status, 409);
+  assert.equal((await request(draft, { method: 'DELETE', token })).status, 409);
+  assert.equal((await request('/submissions?challengeId=12', { token })).data.length, 1);
+  assert.equal((await submit('wrong-answer', { challengeId: 11, code: 'print(a - b)' })).status, 202);
   await waitForVerdict(102, 'wrong_answer');
   assert.equal((await request('/me/summary', { token })).data.wrongSubmissions, 1);
 
   time += 8000;
-  assert.equal((await submit('second-solve')).status, 202);
+  assert.equal((await request('/drafts/11/python', { method: 'PUT', token, body: { code } })).status, 204);
+  assert.equal((await submit('second-solve', { challengeId: 11 })).status, 202);
   const secondSolve = await waitForVerdict(103, 'accepted');
-  assert.equal(secondSolve.pointsAwarded, 0);
-  assert.equal((await request('/submissions?challengeId=12', { token })).data.length, 3);
+  assert.equal(secondSolve.pointsAwarded, 10);
+  assert.equal((await request('/submissions?challengeId=11', { token })).data.length, 2);
+  assert.equal((await submit('second-solve', { challengeId: 11 })).data.submissionId, 103);
+  assert.equal((await request('/me/summary', { token })).data.points, 20);
 
   time += 60 * 60 * 1000;
   assert.equal((await request('/rounds/current', { token })).data.status, 'ended');
